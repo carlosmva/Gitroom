@@ -1110,46 +1110,34 @@ button.toast-message:hover { color: var(--frost); }
   box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
 }
 
-.tip { position: relative; display: inline-flex; }
+.tip { display: inline-flex; }
 .tip > button:disabled { pointer-events: none; }
 .tip.block { display: block; }
 .tip.block > .primary,
 .tip.block > button { width: 100%; }
-.tip::after {
-  content: attr(data-tip);
-  position: absolute;
-  left: 50%;
-  top: calc(100% + 8px);
-  z-index: 6;
-  width: max-content;
-  max-width: 220px;
+/* One bubble for the whole app (TooltipLayerComponent): fixed, above dialogs and toasts, never clipped. */
+.tooltip {
+  position: fixed;
+  z-index: 1000;
+  max-width: min(260px, calc(100vw - 16px));
   padding: 8px 10px;
   border-radius: 8px;
   background: #071419;
   color: var(--frost);
   border: 1px solid var(--tide);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
   font-size: 12px;
   font-weight: 560;
   line-height: 1.35;
-  letter-spacing: 0;
   text-align: left;
   white-space: normal;
   pointer-events: none;
   opacity: 0;
-  transform: translateX(-50%) translateY(-4px);
+  transform: translateY(-4px);
   transition: opacity 0.15s var(--ease), transform 0.15s var(--ease);
 }
-.tip.above::after {
-  top: auto;
-  bottom: calc(100% + 8px);
-  transform: translateX(-50%) translateY(4px);
-}
-.tip:hover::after,
-.tip:focus-within::after {
-  opacity: 1;
-  transform: translateX(-50%) translateY(0);
-}
+.tooltip[data-side="above"] { transform: translateY(4px); }
+.tooltip.shown { opacity: 1; transform: translateY(0); }
 .settings-toggle svg { width: 16px; height: 16px; }
 .settings-toggle circle, .settings-toggle path { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 .settings-toggle.open {

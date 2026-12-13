@@ -2,16 +2,39 @@
 
 Gitroom is a local-first Git repository manager: Angular provides the desktop-ready UI, and a small Rust service executes `git` and `gh` locally. GitHub credentials never enter the app; remote operations use the GitHub CLI's existing `gh auth` session.
 
+![Gitroom's home screen: local repos with their branch and save state, the GitHub sidebar on the left](docs/screenshots/home.webp)
+
 ## What it manages
 
 - Scans configured local workspace roots for repositories (two directory levels deep).
-- Shows branch, clean/dirty state, and changed-file count.
+- Shows branch, clean/dirty state, changed-file count, and how far each branch is ahead of or behind GitHub.
+- Stages files or whole folders, commits, and commits-and-pushes from a dedicated repo view.
+- Shows line diffs for working changes and past commits, and before/after previews for images and PDFs.
+- Draws branch history as a lane graph with merges, tags, and remote branches.
 - Runs `git fetch`, fast-forward-only `git pull`, and `git push` without a shell.
 - Clones repositories with `gh repo clone`.
 - Lists the authenticated user's GitHub repositories with `gh repo list`.
 - Creates public, private, or internal GitHub repositories, optionally from a local source and with an initial push.
 
 The API binds to `127.0.0.1` by default and rejects paths outside `GIT_MANAGER_ROOTS`. This is intended for a single-user Mac, not a network-facing deployment.
+
+## Screenshots
+
+**Changes.** Stage files or folders with the checkboxes, read the diff, write the message, then Commit or Commit & send.
+
+![Changes tab: a folder tree of changed files with staging checkboxes, a line diff, and the commit box](docs/screenshots/changes.webp)
+
+**History.** Each commit's files open as a tree; clicking one shows what that commit changed.
+
+![History tab: branch lanes with merges, tags and remote branches above a commit's files and diff](docs/screenshots/history.webp)
+
+**Previews.** Images and PDFs show the version before and after the change instead of "binary file".
+
+![A changed logo shown side by side: 64 × 64 before, 256 × 256 after](docs/screenshots/preview.webp)
+
+**Globe mode.** Hide the workspace and spin the globe; drag to turn it, double-click to reset.
+
+![The workspace hidden, leaving the dotted globe and a hint bar](docs/screenshots/globe.webp)
 
 ## Requirements
 
@@ -59,18 +82,19 @@ The sidecar preparation script builds the backend for the active Apple target tr
 
 ## API shape
 
-The API intentionally stays small and stable for a future native host:
+The UI talks to the Rust helper over a small JSON API on `127.0.0.1:8787`:
 
-- `GET /api/config`
-- `GET /api/health`
-- `GET /api/auth`
-- `GET /api/local-repos?root=/absolute/path`
-- `POST /api/local-repos/clone`
-- `POST /api/local-repos/action`
-- `GET /api/remote-repos`
-- `POST /api/remote-repos`
+| Area | Endpoints |
+|---|---|
+| App | `GET /api/config`, `GET /api/health` (reports `api`, the version the UI checks) |
+| GitHub sign-in | `GET /api/auth`, `POST /api/auth/login`, `POST /api/auth/open`, `POST /api/auth/logout` |
+| Repos | `GET /api/local-repos?root=…`, `POST /api/local-repos/clone`, `POST /api/local-repos/action` (fetch, pull, push) |
+| Branches and history | `GET /api/local-repos/branches`, `POST /api/local-repos/branch`, `GET /api/local-repos/history`, `GET /api/local-repos/tree` |
+| Changes and commits | `GET /api/local-repos/changes`, `POST /api/local-repos/stage`, `POST /api/local-repos/unstage`, `POST /api/local-repos/commit`, `GET /api/local-repos/commit` (a commit's files) |
+| Diffs and previews | `GET /api/local-repos/diff`, `GET /api/local-repos/blob` (image or PDF bytes at a revision) |
+| GitHub repos | `GET /api/remote-repos`, `POST /api/remote-repos` |
 
-The JSON boundary makes the Rust service replaceable by an Xcode-hosted process or a Swift bridge later without coupling the Angular UI to shell commands.
+Every path must sit inside `GIT_MANAGER_ROOTS`. The JSON boundary keeps the Rust service replaceable by an Xcode-hosted process or a Swift bridge without coupling the Angular UI to shell commands.
 
 ## Xcode-ready packaging
 

@@ -7,12 +7,13 @@ import { SOUND_THEMES, SoundTheme, UiSoundName, UiSoundsService } from './ui-sou
 import { ToastService } from './toast.service';
 import { ToastStackComponent } from './toast-stack.component';
 import { RepoDetailComponent } from './repo-detail.component';
+import { TooltipLayerComponent } from './tooltip-layer.component';
 import { errorMessage } from './errors';
 
 @Component({
   selector: 'grm-root',
   standalone: true,
-  imports: [CommonModule, FormsModule, ToastStackComponent, RepoDetailComponent],
+  imports: [CommonModule, FormsModule, ToastStackComponent, RepoDetailComponent, TooltipLayerComponent],
   templateUrl: './app.component.html',
 })
 export class AppComponent implements AfterViewInit, OnDestroy {
