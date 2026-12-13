@@ -95,7 +95,3 @@ The UI talks to the Rust helper over a small JSON API on `127.0.0.1:8787`:
 | GitHub repos | `GET /api/remote-repos`, `POST /api/remote-repos` |
 
 Every path must sit inside `GIT_MANAGER_ROOTS`. The JSON boundary keeps the Rust service replaceable by an Xcode-hosted process or a Swift bridge without coupling the Angular UI to shell commands.
-
-## Xcode-ready packaging
-
-Tauri generates the native macOS build artifacts consumed by Xcode while keeping the web UI and Rust service portable. Use the Tauri app bundle for normal development; use the generated native artifacts for Apple signing, archive, and notarization. See [`docs/xcode-integration.md`](docs/xcode-integration.md).
