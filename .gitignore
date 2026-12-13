@@ -1,0 +1,9 @@
+node_modules/
+backend/target/
+frontend/dist/
+frontend/.angular/
+.DS_Store
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+desktop/src-tauri/binaries/git-repo-manager-*
+!desktop/src-tauri/binaries/.gitkeep

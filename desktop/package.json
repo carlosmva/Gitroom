@@ -1,0 +1,18 @@
+{
+  "name": "gitroom-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "./scripts/prepare-sidecar.sh --debug && tauri dev",
+    "build": "./scripts/prepare-sidecar.sh --release && tauri build",
+    "build:app": "./scripts/prepare-sidecar.sh --release && tauri build --bundles app",
+    "xcode:debug": "./scripts/prepare-sidecar.sh --debug && tauri build --debug --bundles app"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.9.0"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.9.0"
+  }
+}

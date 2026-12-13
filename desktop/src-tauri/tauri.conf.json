@@ -1,0 +1,48 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Gitroom",
+  "version": "0.1.0",
+  "identifier": "com.carlosmartinez.gitroom",
+  "build": {
+    "beforeDevCommand": "npm --prefix ../frontend start",
+    "devUrl": "http://localhost:4200",
+    "beforeBuildCommand": "npm --prefix ../frontend run build:tauri",
+    "frontendDist": "../../frontend/dist/git-repo-manager-ui/browser"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Gitroom",
+        "width": 1440,
+        "height": 960,
+        "minWidth": 980,
+        "minHeight": 700,
+        "resizable": true,
+        "maximizable": true,
+        "decorations": false,
+        "shadow": true,
+        "transparent": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' ipc: http://tauri.localhost; connect-src 'self' ipc: http://tauri.localhost http://127.0.0.1:8787; img-src 'self' data: https: http://127.0.0.1:8787; frame-src http://127.0.0.1:8787; style-src 'self' 'unsafe-inline'; font-src 'self' data:;"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "externalBin": ["binaries/git-repo-manager"],
+    "macOS": {
+      "minimumSystemVersion": "13.0",
+      "entitlements": "Entitlements.plist"
+    }
+  }
+}

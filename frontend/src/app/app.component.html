@@ -1,0 +1,397 @@
+<div class="app" [class.playing]="globeMode">
+  <canvas #planet class="signal-field" aria-hidden="true"></canvas>
+  <div class="veil" aria-hidden="true"></div>
+
+  <header class="chrome" data-tauri-drag-region="deep">
+    <div class="window-controls">
+      <button class="win-btn close" type="button" aria-label="Close" (click)="closeWindow()">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2 2 8"/></svg>
+      </button>
+      <button class="win-btn minimize" type="button" aria-label="Minimize" (click)="minimizeWindow()">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.6 5h6.8"/></svg>
+      </button>
+      <button class="win-btn maximize" type="button" [attr.aria-label]="maximized ? 'Restore' : 'Maximize'" (click)="toggleMaximize()">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2.3 2.3h5.4v5.4H2.3z"/></svg>
+      </button>
+    </div>
+    <div class="brand">
+      <img class="mark" src="favicon.svg" alt="">
+      <div>
+        <p class="eyebrow">Northeastern Software</p>
+        <strong>Gitroom</strong>
+      </div>
+    </div>
+    <span class="tip" [attr.data-tip]="railHidden ? 'Show the GitHub sidebar.' : 'Hide the GitHub sidebar.'">
+      <button type="button" class="icon-btn" [class.on]="!railHidden" [attr.aria-pressed]="!railHidden" aria-label="GitHub sidebar" (click)="toggleRail()">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6.25 2.75v10.5"/></svg>
+      </button>
+    </span>
+    <div class="chrome-gap"></div>
+    <div class="header-actions">
+      <span class="tip" [attr.data-tip]="globeMode ? 'Bring the workspace back.' : 'Hide the workspace and play with the globe.'">
+        <button type="button" class="icon-btn" [class.on]="globeMode" [attr.aria-pressed]="globeMode" aria-label="Globe mode" (click)="toggleGlobe()">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M1.75 8h12.5M8 1.75c2.3 2.4 2.3 10.1 0 12.5M8 1.75c-2.3 2.4-2.3 10.1 0 12.5"/></svg>
+        </button>
+      </span>
+      <button class="auth-pill" type="button" [class.connected]="auth?.authenticated" (click)="openSettings('github')">
+        <span class="dot"></span>
+        {{ auth?.authenticated ? ('gh · ' + (auth?.account ?? 'signed in')) : 'Sign in to GitHub' }}
+      </button>
+      <span class="tip" data-tip="Look again at this Mac and at GitHub.">
+        <button class="ghost" type="button" (click)="refresh()" [disabled]="loading">{{ loading ? 'Refreshing…' : 'Refresh' }}</button>
+      </span>
+    </div>
+  </header>
+
+  <div class="workspace" [class.rail-hidden]="railHidden">
+    <aside class="rail" [attr.inert]="railHidden ? '' : null">
+      <div class="rail-head">
+        <div>
+          <p class="eyebrow">GitHub</p>
+          <h2>Repos on GitHub</h2>
+        </div>
+        <span class="count">{{ remoteRepos.length }}</span>
+      </div>
+      <div class="rail-list">
+        @if (!remoteRepos.length) { <p class="empty">Sign in with GitHub to see repos here.</p> }
+        @else {
+          @for (repo of remoteRepos; track repo.nameWithOwner) {
+            <article class="remote-card">
+              <div>
+                <a [href]="repo.url" target="_blank" rel="noreferrer"><strong>{{ repo.nameWithOwner }}</strong></a>
+                <span class="visibility">{{ repo.isPrivate ? 'Only me' : 'Everyone' }}</span>
+              </div>
+              <p>{{ repo.description || 'No note yet' }}</p>
+              <span class="tip block" data-tip="Put this GitHub repo into the folder you picked.">
+                <button type="button" (click)="copyHere(repo.nameWithOwner)" [disabled]="!!busy || !auth?.authenticated">Copy here</button>
+              </span>
+            </article>
+          }
+        }
+      </div>
+      <section class="rail-make">
+        <form (ngSubmit)="createRepository()">
+          <label>Make a GitHub repo<input name="remoteName" [(ngModel)]="remoteName" placeholder="acme/new-project" required></label>
+          <span class="tip block above" data-tip="Create this repo on GitHub.">
+            <button class="primary" type="submit" [disabled]="busy === 'create-remote' || !auth?.authenticated">{{ busy === 'create-remote' ? 'Making…' : 'Make it' }}</button>
+          </span>
+          <button class="text-toggle" type="button" (click)="showMore = !showMore">{{ showMore ? 'Hide extra choices' : 'Extra choices' }}</button>
+          @if (showMore) {
+            <label>Who can see it
+              <select name="remoteVisibility" [(ngModel)]="remoteVisibility">
+                <option value="private">Only me</option>
+                <option value="public">Everyone</option>
+                <option value="internal">My company</option>
+              </select>
+            </label>
+            <label class="check-label"><input type="checkbox" name="remotePush" [(ngModel)]="remotePush"> Send a folder too</label>
+            <label>What it is for<input name="remoteDescription" [(ngModel)]="remoteDescription" placeholder="A short note"></label>
+            <label>Folder on this Mac <span class="optional">optional</span><input name="remoteSource" [(ngModel)]="remoteSource" placeholder="/Users/me/Developer/project"></label>
+          }
+        </form>
+      </section>
+      <div class="rail-foot">
+        <button class="settings-toggle" type="button" [class.open]="settingsOpen" [attr.aria-expanded]="settingsOpen" aria-controls="settings-dialog" (click)="openSettings()">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M12 3.2v2.3M12 18.5v2.3M3.2 12h2.3M18.5 12h2.3M5.8 5.8l1.6 1.6M16.6 16.6l1.6 1.6M18.2 5.8l-1.6 1.6M7.4 16.6 5.8 18.2"/>
+          </svg>
+          Settings
+        </button>
+      </div>
+    </aside>
+
+    <div class="main" [attr.inert]="globeMode ? '' : null">
+      <section class="mast" [hidden]="!!openRepo">
+        <div class="mast-copy">
+          <p class="eyebrow">On this Mac and on GitHub</p>
+          <h1>Your repos.</h1>
+          <p class="lede">Check looks for new work. Bring in downloads it. Send uploads yours.</p>
+        </div>
+        <div class="mast-stats">
+          <div class="hero-stat"><strong>{{ activeLocalRepos.length }}</strong><span>on this page</span></div>
+          <div class="hero-stat"><strong>{{ parkedRepos.length }}</strong><span>in parking lot</span></div>
+          <div class="hero-stat"><strong>{{ remoteRepos.length }}</strong><span>GitHub repos</span></div>
+        </div>
+        <section class="toolbar panel">
+          <div class="field grow">
+            <label for="root">Look in this folder</label>
+            <div class="folder-pick">
+              <input #folderInput id="root" name="selectedRoot" [(ngModel)]="selectedRoot" list="known-folders" placeholder="/Users/you/Documents" autocomplete="off" (keydown.enter)="changeRoot()">
+              <datalist id="known-folders">
+                @for (root of roots; track root) { <option [value]="root"></option> }
+              </datalist>
+              <button class="ghost" type="button" (click)="chooseFolder()">Choose</button>
+              <button class="ghost" type="button" (click)="changeRoot()">Look</button>
+            </div>
+          </div>
+          <div class="field search-field">
+            <label for="workspace-search">Search this workspace</label>
+            <input id="workspace-search" type="search" name="workspaceQuery" [(ngModel)]="workspaceQuery" placeholder="Name or path" autocomplete="off">
+          </div>
+        </section>
+      </section>
+
+      <div #stage class="stage" [hidden]="!!openRepo">
+          <section class="panel project-board">
+            <div class="section-heading">
+              <div><p class="eyebrow">This Mac</p><h2>Folders on this Mac</h2></div>
+              <span class="count">{{ visibleLocalRepos.length }}</span>
+            </div>
+            @if (loading) { <p class="empty">Looking for repos…</p> }
+            @else if (!selectedRoot) { <p class="empty">Type a folder path above, then press Look.</p> }
+            @else if (!localRepos.length) { <p class="empty">No repos in this folder.</p> }
+            @else if (!visibleLocalRepos.length) { <p class="empty">No folders match that search.</p> }
+            @else {
+              <div class="repo-list">
+                @for (repo of visibleLocalRepos; track repo.path) {
+                  <article class="repo-row" [class.selected]="selectedRepo === repo.path" (click)="selectRepo(repo)">
+                    <div class="repo-main">
+                      <div class="repo-title">
+                        <span class="repo-icon" aria-hidden="true"></span>
+                        <strong>{{ repo.name }}</strong>
+                        <span class="branch">{{ repo.branch ?? 'detached HEAD' }}</span>
+                      </div>
+                      <p>{{ repo.path }}</p>
+                    </div>
+                    <div class="repo-state" [class.dirty]="!repo.clean">
+                      <span class="state-dot"></span>{{ repo.clean ? 'All saved' : repo.changed_files + ' to send' }}
+                    </div>
+                    <div class="repo-actions" (click)="$event.stopPropagation()">
+                      <span class="tip" data-tip="Look for new work. Your files stay as they are.">
+                        <button type="button" (click)="runAction(repo, 'fetch')" [disabled]="!!busy">{{ actionBusy(repo, 'fetch') ? 'Checking…' : 'Check' }}</button>
+                      </span>
+                      <span class="tip" data-tip="Download new work onto this Mac.">
+                        <button type="button" class="bring" (click)="runAction(repo, 'pull')" [disabled]="!!busy">{{ actionBusy(repo, 'pull') ? 'Bringing in…' : 'Bring in' }}</button>
+                      </span>
+                      <span class="tip" data-tip="Upload your saved work to GitHub.">
+                        <button type="button" class="send" (click)="runAction(repo, 'push')" [disabled]="!!busy">{{ actionBusy(repo, 'push') ? 'Sending…' : 'Send' }}</button>
+                      </span>
+                      <span class="tip" data-tip="Hide this folder from the home list. You can bring it back from the parking lot.">
+                        <button type="button" class="park" (click)="parkRepo(repo)">Park</button>
+                      </span>
+                    </div>
+                  </article>
+                }
+              </div>
+            }
+          </section>
+
+          <section class="panel parking-lot">
+            <div class="section-heading">
+              <div><p class="eyebrow">Out of the way</p><h2>Parking lot</h2></div>
+              <div class="parking-head">
+                <span class="count">{{ visibleParkedRepos.length }}</span>
+                @if (parkedRepos.length) {
+                  <button type="button" class="ghost tree-toggle" (click)="parkingLotOpen = !parkingLotOpen">{{ parkingLotOpen ? 'Hide' : 'Show' }}</button>
+                }
+              </div>
+            </div>
+            @if (!parkedRepos.length) { <p class="empty">Park a folder when you want it off the home list.</p> }
+            @else if (!parkingLotOpen) { <p class="empty">{{ parkedRepos.length }} parked folder{{ parkedRepos.length === 1 ? '' : 's' }}.</p> }
+            @else if (!visibleParkedRepos.length) { <p class="empty">No parked folders match that search.</p> }
+            @else {
+              <div class="repo-list parked-list">
+                @for (repo of visibleParkedRepos; track repo.path) {
+                  <article class="repo-row parked">
+                    <div class="repo-main">
+                      <div class="repo-title">
+                        <span class="repo-icon" aria-hidden="true"></span>
+                        <strong>{{ repo.name }}</strong>
+                        <span class="branch">{{ repo.branch ?? 'detached HEAD' }}</span>
+                      </div>
+                      <p>{{ repo.path }}</p>
+                    </div>
+                    <div class="repo-actions" (click)="$event.stopPropagation()">
+                      <span class="tip" data-tip="Put this folder back on the home list.">
+                        <button type="button" class="bring" (click)="unparkRepo(repo)">Bring back</button>
+                      </span>
+                    </div>
+                  </article>
+                }
+              </div>
+            }
+          </section>
+      </div>
+
+      @if (openRepo; as repo) {
+        <section class="repo-view" [attr.aria-label]="repo.name">
+          <header class="repo-view-head">
+            <button type="button" class="ghost back-btn" (click)="closeRepo()">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
+              All repos
+            </button>
+            <div class="repo-view-title">
+              <div class="repo-title">
+                <span class="repo-icon" aria-hidden="true"></span>
+                <strong>{{ repo.name }}</strong>
+                <span class="branch">{{ repo.branch ?? 'detached HEAD' }}</span>
+              </div>
+              <p>{{ repo.path }}</p>
+            </div>
+            <div class="repo-state" [class.dirty]="!repo.clean">
+              <span class="state-dot"></span>{{ repo.clean ? 'All saved' : repo.changed_files + ' to send' }}
+            </div>
+            <div class="repo-actions">
+              <span class="tip" data-tip="Look for new work. Your files stay as they are.">
+                <button type="button" (click)="runAction(repo, 'fetch')" [disabled]="!!busy">{{ actionBusy(repo, 'fetch') ? 'Checking…' : 'Check' }}</button>
+              </span>
+              <span class="tip" data-tip="Download new work onto this Mac.">
+                <button type="button" class="bring" (click)="runAction(repo, 'pull')" [disabled]="!!busy">{{ actionBusy(repo, 'pull') ? 'Bringing in…' : 'Bring in' }}</button>
+              </span>
+              <span class="tip" data-tip="Upload your saved work to GitHub.">
+                <button type="button" class="send" (click)="runAction(repo, 'push')" [disabled]="!!busy">{{ actionBusy(repo, 'push') ? 'Sending…' : 'Send' }}</button>
+              </span>
+            </div>
+          </header>
+          <grm-repo-detail class="repo-detail" [repo]="repo" (repoChanged)="replaceRepo($event)" />
+        </section>
+      }
+    </div>
+  </div>
+
+  @if (globeMode) {
+    <div class="globe-hint" role="status">
+      <span>Drag to spin the globe · double-click to reset</span>
+      <button type="button" class="ghost" (click)="toggleGlobe(false)">Show workspace</button>
+    </div>
+  }
+
+  @if (settingsOpen) {
+    <div class="settings-backdrop" (click)="closeSettings()">
+      <section id="settings-dialog" class="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title" (click)="$event.stopPropagation()">
+        <header>
+          <div>
+            <p class="eyebrow">Preferences</p>
+            <h2 id="settings-title">Settings</h2>
+          </div>
+          <button class="ghost" type="button" (click)="closeSettings()">Close</button>
+        </header>
+        <div class="settings-layout">
+          <nav class="settings-nav" aria-label="Settings sections">
+            <button type="button" [class.on]="settingsSection === 'github'" (click)="settingsSection = 'github'">GitHub</button>
+            <button type="button" [class.on]="settingsSection === 'workspaces'" (click)="settingsSection = 'workspaces'">Workspaces</button>
+            <button type="button" [class.on]="settingsSection === 'sound'" (click)="settingsSection = 'sound'">Sound</button>
+            <button type="button" [class.on]="settingsSection === 'start'" (click)="settingsSection = 'start'">How to start</button>
+            <button type="button" [class.on]="settingsSection === 'buttons'" (click)="settingsSection = 'buttons'">The buttons</button>
+            <button type="button" [class.on]="settingsSection === 'ai'" (click)="settingsSection = 'ai'">For an AI</button>
+            <button type="button" [class.on]="settingsSection === 'about'" (click)="settingsSection = 'about'">About</button>
+          </nav>
+          <div class="settings-pane">
+            @switch (settingsSection) {
+              @case ('github') {
+                <div class="settings-block">
+                  <span class="settings-label">GitHub</span>
+                  <strong>{{ auth?.authenticated ? (auth?.account || 'Signed in') : 'Not signed in' }}</strong>
+                  <p>{{ auth?.message ?? 'Checking gh…' }}</p>
+                  @if (auth?.authenticated) {
+                    <button class="ghost" type="button" (click)="signOut()" [disabled]="busy === 'logout'">{{ busy === 'logout' ? 'Signing out…' : 'Sign out' }}</button>
+                  } @else {
+                    <button class="primary" type="button" (click)="signIn()" [disabled]="busy === 'login'">{{ busy === 'login' ? 'Opening GitHub…' : 'Sign in' }}</button>
+                  }
+                  @if (loginCode) {
+                    <p class="login-code">{{ loginCode }}</p>
+                    <p>{{ loginMessage || 'Enter this code on GitHub.' }}</p>
+                    <div class="settings-actions">
+                      <button class="ghost" type="button" (click)="copyLoginCode()">Copy code</button>
+                      @if (loginUrl) { <button class="ghost" type="button" (click)="openGitHub()">Open GitHub</button> }
+                    </div>
+                  } @else if (loginMessage) {
+                    <p>{{ loginMessage }}</p>
+                  }
+                </div>
+              }
+              @case ('sound') {
+                <div class="settings-block">
+                  <span class="settings-label">Sound</span>
+                  <label class="check-label">
+                    <input type="checkbox" [checked]="soundsOn" (change)="soundsOn = $any($event.target).checked">
+                    Play interface sounds
+                  </label>
+                  <div class="sound-themes" role="radiogroup" aria-label="Sound set">
+                    @for (theme of soundThemes; track theme.id) {
+                      <label class="sound-theme" [class.on]="soundTheme === theme.id" [class.off]="!soundsOn">
+                        <input type="radio" name="soundTheme" [value]="theme.id" [checked]="soundTheme === theme.id" [disabled]="!soundsOn" (change)="pickSoundTheme(theme.id)">
+                        <strong>{{ theme.label }}</strong>
+                        <span>{{ theme.note }}</span>
+                      </label>
+                    }
+                  </div>
+                  <label class="sound-volume">
+                    <span>Volume</span>
+                    <input type="range" min="0" max="100" step="5" [value]="soundVolume" [disabled]="!soundsOn" (input)="setSoundVolume($event)" (change)="previewSound('select')">
+                    <output>{{ soundVolume }}%</output>
+                  </label>
+                  <div class="sound-samples" role="group" aria-label="Try the sounds">
+                    @for (sample of soundSamples; track sample.name) {
+                      <button type="button" class="ghost" [disabled]="!soundsOn" (click)="previewSound(sample.name)">{{ sample.label }}</button>
+                    }
+                  </div>
+                </div>
+              }
+              @case ('workspaces') {
+                <div class="settings-block">
+                  <span class="settings-label">Workspaces</span>
+                  <p>These are the folders Gitroom already knows. Type another path in Look in this folder to add one.</p>
+                  @if (!roots.length) { <p>No folders yet.</p> }
+                  @else {
+                    <ul>
+                      @for (root of roots; track root) { <li>{{ root }}</li> }
+                    </ul>
+                  }
+                </div>
+              }
+              @case ('start') {
+                <div class="settings-block">
+                  <span class="settings-label">How to start</span>
+                  <p>In Terminal, go to the Gitroom folder and run <code>./scripts/dev.sh</code>. That starts the helper and this window’s page together.</p>
+                </div>
+              }
+              @case ('buttons') {
+                <div class="settings-block">
+                  <span class="settings-label">The buttons</span>
+                  <p><strong>Check</strong> looks for new work. Your files stay as they are.</p>
+                  <p><strong>Bring in</strong> downloads new work onto this Mac.</p>
+                  <p><strong>Send</strong> uploads your saved work to GitHub.</p>
+                  <p><strong>Copy here</strong> puts a GitHub repo into the folder you picked.</p>
+                  <p><strong>Make it</strong> creates a repo on GitHub.</p>
+                </div>
+              }
+              @case ('ai') {
+                <div class="settings-block">
+                  <span class="settings-label">For an AI</span>
+                  <p>Gitroom ships a small server in <code>mcp/server.mjs</code>. It speaks the Model Context Protocol over standard input and output, so Claude Desktop, VS Code, or any other MCP client can run it. It is not tied to one editor.</p>
+                  <p>Start Gitroom with <code>./scripts/dev.sh</code>, then give your client this configuration. Replace the path with the full path to <code>mcp/server.mjs</code> on this Mac.</p>
+                  <pre>&#123;
+  "mcpServers": &#123;
+    "gitroom": &#123;
+      "command": "node",
+      "args": ["/full/path/to/gitroom/mcp/server.mjs"],
+      "env": &#123; "GITROOM_API": "http://127.0.0.1:8787" &#125;
+    &#125;
+  &#125;
+&#125;</pre>
+                  <p>The same steps are written in <code>mcp/README.md</code>. The AI can list repos, check, bring in, send, copy, and make repos. Locked folders such as Trash are skipped.</p>
+                </div>
+              }
+              @case ('about') {
+                <div class="settings-block">
+                  <span class="settings-label">About</span>
+                  <strong>Gitroom</strong>
+                  <p>From <a href="https://www.northeasternsoftware.com" target="_blank" rel="noreferrer">Northeastern Software Services LLC</a>. It uses the <code>git</code> and <code>gh</code> already on this Mac.</p>
+                  <p><a href="https://buymeacoffee.com/carlosx" target="_blank" rel="noreferrer">Buy me a coffee</a></p>
+                </div>
+              }
+            }
+          </div>
+        </div>
+        <footer>
+          <a href="https://www.northeasternsoftware.com" target="_blank" rel="noreferrer">Northeastern Software Services LLC</a>
+          <a href="https://buymeacoffee.com/carlosx" target="_blank" rel="noreferrer">Buy me a coffee</a>
+        </footer>
+      </section>
+    </div>
+  }
+  <grm-toast-stack />
+</div>
+

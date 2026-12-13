@@ -1,0 +1,23 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="icon-512">
+<g clip-path="url(#clip0_0_1)">
+<g id="NSS mark" clip-path="url(#clip1_0_1)">
+<path id="Vector" d="M512 0H0V512H512V0Z" fill="url(#paint0_linear_0_1)"/>
+<path id="Vector_2" d="M128 128H190L296 276V214H356V384H292L190 240V384H128V128Z" fill="#EAF2F6"/>
+<path id="Vector_3" d="M300 128H384V212L354 182L298 240L270 212L326 156L300 128Z" fill="#F2A93B"/>
+</g>
+</g>
+</g>
+<defs>
+<linearGradient id="paint0_linear_0_1" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+<stop stop-color="#157C9F"/>
+<stop offset="1" stop-color="#0A3242"/>
+</linearGradient>
+<clipPath id="clip0_0_1">
+<rect width="512" height="512" rx="112" fill="white"/>
+</clipPath>
+<clipPath id="clip1_0_1">
+<rect width="512" height="512" fill="white"/>
+</clipPath>
+</defs>
+</svg>

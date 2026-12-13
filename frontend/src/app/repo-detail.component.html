@@ -1,0 +1,214 @@
+<div class="detail-head">
+  <div class="detail-tabs" role="tablist" aria-label="Repo views">
+    <button type="button" role="tab" [class.on]="tab === 'changes'" [attr.aria-selected]="tab === 'changes'" (click)="setTab('changes')">
+      Changes <span class="tab-count">{{ changes ? changes.files.length : repo.changed_files }}</span>
+    </button>
+    <button type="button" role="tab" [class.on]="tab === 'history'" [attr.aria-selected]="tab === 'history'" (click)="setTab('history')">History</button>
+  </div>
+  @if (changes; as set) {
+    <div class="sync-state">
+      @if (set.upstream) {
+        <span class="tip" data-tip="Commits here that GitHub does not have yet."><span class="sync-count" [class.live]="set.ahead > 0">↑ {{ set.ahead }}</span></span>
+        <span class="tip" data-tip="Commits on GitHub this Mac does not have yet."><span class="sync-count" [class.live]="set.behind > 0">↓ {{ set.behind }}</span></span>
+        <span class="sync-upstream">{{ set.upstream }}</span>
+      } @else if (set.branch) {
+        <span class="sync-upstream">Not on GitHub yet</span>
+      }
+    </div>
+  }
+  <label class="branch-pick">Branch
+    <select [ngModel]="workingBranch" (ngModelChange)="changeBranch($event)" [disabled]="busy === 'branch' || !branches.length">
+      @for (branch of branches; track branch) { <option [value]="branch">{{ branch }}</option> }
+    </select>
+  </label>
+</div>
+
+@if (tab === 'history') {
+  <section class="graph-pane">
+    @if (historyLoading) { <p class="detail-empty">Reading history…</p> }
+    @else if (graph && graph.rows.length) {
+      <div class="graph" [style.height.px]="graph.height">
+        <svg class="graph-svg" [attr.width]="graph.width" [attr.height]="graph.height" aria-hidden="true">
+          @for (edge of graph.edges; track $index) { <path [attr.d]="edge.d" [attr.stroke]="edge.color" /> }
+          @for (row of graph.rows; track row.hash) {
+            <circle [attr.cx]="laneX(row.column)" [attr.cy]="rowY(row.index)" [attr.r]="row.merge ? 3.5 : 4.5" [attr.fill]="row.merge ? '#071419' : row.color" [attr.stroke]="row.color" stroke-width="2" />
+          }
+        </svg>
+        @for (row of graph.rows; track row.hash) {
+          <div class="graph-row" role="button" tabindex="0" [class.on]="selectedCommit?.hash === row.hash" [attr.aria-pressed]="selectedCommit?.hash === row.hash" [style.height.px]="rowHeight" [style.paddingLeft.px]="graph.width + 6" (click)="selectCommit(row)" (keydown.enter)="selectCommit(row)">
+            <button type="button" class="hash-chip graph-hash" [class.copied]="copiedHash === row.hash" [attr.aria-label]="'Copy commit ' + row.short" (click)="$event.stopPropagation(); copyHash(row.hash)">{{ row.short }}</button>
+            <span class="graph-subject" [title]="row.subject">{{ row.subject }}</span>
+            <span class="graph-refs">
+              @for (ref of row.refs; track ref) {
+                <span class="graph-ref" [class.current]="ref === workingBranch" [class.remote]="ref.startsWith('origin/')" [title]="ref">{{ ref }}</span>
+              }
+            </span>
+            <span class="graph-author" [title]="row.author">{{ row.author }}</span>
+            <span class="graph-when">{{ row.when }}</span>
+          </div>
+        }
+      </div>
+    } @else { <p class="detail-empty">This branch has no commits yet.</p> }
+  </section>
+}
+
+<div class="detail-body">
+  <section class="side-pane">
+    @if (tab === 'changes') {
+      @if (changesLoading) { <p class="detail-empty">Reading changes…</p> }
+      @else if (!changes?.files?.length) { <p class="detail-empty">Nothing to commit. Every change is saved.</p> }
+      @else {
+        <div class="list-head">
+          <span>{{ stagedCount }} of {{ changes?.files?.length }} staged</span>
+          <button type="button" class="link-btn" [disabled]="!!busy" (click)="allStaged ? unstageAll() : stageAll()">{{ allStaged ? 'Unstage all' : 'Stage all' }}</button>
+        </div>
+        <div class="file-tree" role="tree" aria-label="Changed files">
+          @for (row of changeRows; track row.node.path) {
+            @let node = row.node;
+            @let state = stageState(node.path);
+            <div class="tree-row" role="treeitem" tabindex="0"
+              [class.dir]="node.dir"
+              [class.on]="!node.dir && diffTarget?.mode !== 'commit' && diffTarget?.file === node.path"
+              [attr.aria-expanded]="node.dir ? !isCollapsed('changes', node.path) : null"
+              [style.--depth]="row.depth"
+              (click)="node.dir ? toggleFolder('changes', node.path) : openChange(node.entry!)"
+              (keydown)="treeKey($event, 'changes', $index)">
+              <input type="checkbox" class="stage-box"
+                [checked]="state === 'all'"
+                [indeterminate]="state === 'some'"
+                [disabled]="!!busy"
+                [attr.aria-label]="(state === 'all' ? 'Unstage ' : 'Stage ') + node.path"
+                (click)="$event.preventDefault(); $event.stopPropagation(); toggleStage(node)">
+              @if (node.dir) {
+                <span class="twisty" [class.closed]="isCollapsed('changes', node.path)" aria-hidden="true"></span>
+                <span class="tree-name">{{ node.name }}</span>
+                <span class="tree-count">{{ node.files.length }}</span>
+              } @else {
+                <span class="tree-name" [title]="node.path">{{ node.name }}</span>
+                @if (node.entry!.old_path) { <span class="tree-from" [title]="'Renamed from ' + node.entry!.old_path">← {{ basename(node.entry!.old_path!) }}</span> }
+                <span class="status-letter" [attr.data-status]="statusOf(node.entry!)" [title]="statusOf(node.entry!)">{{ letter(statusOf(node.entry!)) }}</span>
+              }
+            </div>
+          }
+        </div>
+        @if (changes?.truncated) { <p class="detail-note">Showing the first 5000 changes.</p> }
+      }
+      <form class="commit-box" (ngSubmit)="commit(false)">
+        <textarea name="message" rows="3" [(ngModel)]="message" [disabled]="busy === 'commit'" placeholder="Summary of what changed&#10;&#10;More detail (optional)" aria-label="Commit message" (keydown)="commitShortcut($event)"></textarea>
+        <div class="commit-meta">
+          <span [class.over]="subjectLength > subjectLimit">{{ subjectLength }}/{{ subjectLimit }}</span>
+          <span>⌘↵ commits</span>
+        </div>
+        @if (conflictCount) { <p class="commit-warn">Resolve {{ conflictCount }} conflicted {{ conflictCount === 1 ? 'file' : 'files' }}, then stage {{ conflictCount === 1 ? 'it' : 'them' }}.</p> }
+        <div class="commit-actions">
+          <button type="submit" class="ghost" [disabled]="!canCommit">{{ busy === 'commit' ? 'Committing…' : 'Commit ' + stagedCount + (stagedCount === 1 ? ' file' : ' files') }}</button>
+          <span class="tip above" data-tip="Commit, then upload it to GitHub.">
+            <button type="button" class="primary" [disabled]="!canCommit" (click)="commit(true)">Commit &amp; send</button>
+          </span>
+        </div>
+      </form>
+    } @else {
+      @if (selectedCommit; as commit) {
+        <div class="commit-card">
+          <strong>{{ commit.subject }}</strong>
+          <p>{{ commit.author }} · {{ commit.when }}</p>
+          <p class="commit-ids">
+            <button type="button" class="hash-chip" [class.copied]="copiedHash === commit.hash" [attr.aria-label]="'Copy commit ' + commit.short" (click)="copyHash(commit.hash)">{{ commit.short }}</button>
+            @if (commit.merge) { <span class="merge-tag">Merge</span> }
+          </p>
+        </div>
+        @if (commitFilesLoading) { <p class="detail-empty">Reading files…</p> }
+        @else if (!commitRows.length) { <p class="detail-empty">No file changes in this commit.</p> }
+        @else {
+          <div class="file-tree" role="tree" aria-label="Files in this commit">
+            @for (row of commitRows; track row.node.path) {
+              @let node = row.node;
+              <div class="tree-row" role="treeitem" tabindex="0"
+                [class.dir]="node.dir"
+                [class.on]="!node.dir && diffTarget?.mode === 'commit' && diffTarget?.file === node.path"
+                [attr.aria-expanded]="node.dir ? !isCollapsed('commit', node.path) : null"
+                [style.--depth]="row.depth"
+                (click)="node.dir ? toggleFolder('commit', node.path) : openCommitFile(node.entry!)"
+                (keydown)="treeKey($event, 'commit', $index)">
+                @if (node.dir) {
+                  <span class="twisty" [class.closed]="isCollapsed('commit', node.path)" aria-hidden="true"></span>
+                  <span class="tree-name">{{ node.name }}</span>
+                  <span class="tree-count">{{ node.files.length }}</span>
+                } @else {
+                  <span class="tree-name" [title]="node.path">{{ node.name }}</span>
+                  <span class="status-letter" [attr.data-status]="node.entry!.status" [title]="node.entry!.status">{{ letter(node.entry!.status) }}</span>
+                }
+              </div>
+            }
+          </div>
+        }
+      } @else if (!historyLoading) {
+        <p class="detail-empty">Pick a commit.</p>
+      }
+    }
+  </section>
+
+  <section class="diff-pane" aria-live="polite">
+    @if (diffTarget; as target) {
+      <header class="diff-head">
+        <span class="diff-path" [title]="target.file">{{ target.file }}</span>
+        <div class="diff-tools">
+          @if (canToggleText) {
+            <div class="seg" role="group" aria-label="View">
+              <button type="button" [class.on]="diffView === 'preview'" (click)="diffView = 'preview'">Preview</button>
+              <button type="button" [class.on]="diffView === 'text'" (click)="diffView = 'text'">Changes</button>
+            </div>
+          }
+          @if (showPreview && preview && preview.kind === 'pdf' && preview.sides.length > 1) {
+            <div class="seg" role="group" aria-label="Version">
+              @for (side of preview.sides; track side.label) {
+                <button type="button" [class.on]="pdfSide === $index" (click)="pdfSide = $index">{{ side.label }}</button>
+              }
+            </div>
+          }
+          @if (target.mode !== 'commit' && changedFile(target.file)?.staged && changedFile(target.file)?.unstaged) {
+            <div class="seg" role="group" aria-label="Diff side">
+              <button type="button" [class.on]="target.mode === 'unstaged'" (click)="switchDiffMode('unstaged')">Unstaged</button>
+              <button type="button" [class.on]="target.mode === 'staged'" (click)="switchDiffMode('staged')">Staged</button>
+            </div>
+          } @else {
+            <span class="diff-mode">{{ target.mode === 'commit' ? 'In this commit' : target.mode === 'staged' ? 'Staged' : 'Not staged' }}</span>
+          }
+        </div>
+      </header>
+      @if (showPreview && preview) {
+        @if (preview.kind === 'image') {
+          <div class="preview-grid" [class.pair]="preview.sides.length > 1">
+            @for (side of preview.sides; track side.url) {
+              <figure class="preview-side">
+                <figcaption><span>{{ side.label }}</span><span>{{ side.size }}</span></figcaption>
+                <div class="preview-stage">
+                  @if (side.missing) { <p class="detail-empty">Not in this version.</p> }
+                  @else { <img [src]="side.url" [alt]="side.label + ': ' + target.file" (load)="imageLoaded(side, $event)" (error)="markMissing(side)"> }
+                </div>
+              </figure>
+            }
+          </div>
+        } @else {
+          @let page = preview.sides[pdfSide];
+          <iframe class="preview-pdf" [src]="page.frame" [title]="page.label + ': ' + target.file"></iframe>
+        }
+      }
+      @else if (diffLoading && !diff) { <p class="detail-empty">Loading changes…</p> }
+      @else if (diff?.binary) { <p class="detail-empty">Binary file. There is no text to compare.</p> }
+      @else if (!diffLines.length) { <p class="detail-empty">No line changes. Only the file mode changed.</p> }
+      @else {
+        <div class="diff-body" [class.stale]="diffLoading">
+          <div class="diff-lines">
+            @for (line of diffLines; track $index) {
+              <div class="diff-line" [attr.data-kind]="line.kind"><span class="ln">{{ line.old }}</span><span class="ln">{{ line.new }}</span><span class="code">{{ marker(line.kind) }}{{ line.text }}</span></div>
+            }
+          </div>
+          @if (diff?.truncated) { <p class="detail-note">Diff cut at 3000 lines.</p> }
+        </div>
+      }
+    } @else {
+      <p class="detail-empty">{{ tab === 'changes' ? 'Pick a file to see what changed.' : 'Pick a file to see its changes.' }}</p>
+    }
+  </section>
+</div>
