@@ -1,4 +1,19 @@
-use tauri_plugin_shell::{process::CommandEvent, ShellExt};
+use std::sync::Mutex;
+use tauri::{Manager, RunEvent, WindowEvent};
+use tauri_plugin_shell::{process::{CommandChild, CommandEvent}, ShellExt};
+
+struct Backend(Mutex<Option<CommandChild>>);
+
+impl Backend {
+    fn stop(&self) {
+        let child = self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(child) = child {
+            if let Err(error) = child.kill() {
+                eprintln!("[backend] shutdown failed: {error}");
+            }
+        }
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -19,13 +34,15 @@ pub fn run() {
             let sidecar = app
                 .shell()
                 .sidecar("git-repo-manager")?
+                .set_process_group(true)
+                .kill_on_drop(true)
                 .env("GIT_MANAGER_BIND", "127.0.0.1:8787")
                 .env("GIT_MANAGER_EXIT_ON_STDIN_EOF", "1")
                 .env("PATH", path);
             let (mut events, child) = sidecar.spawn()?;
+            app.manage(Backend(Mutex::new(Some(child))));
+            let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                // Holding the child keeps the sidecar's stdin pipe open for the app's lifetime.
-                let _child = child;
                 while let Some(event) = events.recv().await {
                     match event {
                         CommandEvent::Stdout(line) | CommandEvent::Stderr(line) => {
@@ -34,6 +51,8 @@ pub fn run() {
                         CommandEvent::Error(error) => eprintln!("[backend] error: {error}"),
                         CommandEvent::Terminated(status) => {
                             eprintln!("[backend] exited: code {:?}, signal {:?}", status.code, status.signal);
+                            handle.state::<Backend>().stop();
+                            break;
                         }
                         _ => {}
                     }
@@ -41,8 +60,18 @@ pub fn run() {
             });
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Gitroom");
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
+                window.app_handle().exit(0);
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building Gitroom")
+        .run(|app, event| {
+            if matches!(event, RunEvent::Exit) {
+                app.state::<Backend>().stop();
+            }
+        });
 }
 
 #[tauri::command]

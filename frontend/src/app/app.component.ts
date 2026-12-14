@@ -1,7 +1,8 @@
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { AfterViewInit, Component, ElementRef, HostListener, OnDestroy, ViewChild, inject } from '@angular/core';
-import { AuthStatus, RemoteRepo, RepoSummary, RepositoryService } from './repository.service';
+import { HttpErrorResponse } from '@angular/common/http';
+import { AuthStatus, GitProtocol, Provider, RemoteRepo, RepoSummary, RepositoryService } from './repository.service';
 import { SignalField } from './signal-field';
 import { SOUND_THEMES, SoundTheme, UiSoundName, UiSoundsService } from './ui-sounds.service';
 import { ToastService } from './toast.service';
@@ -9,6 +10,8 @@ import { ToastStackComponent } from './toast-stack.component';
 import { RepoDetailComponent } from './repo-detail.component';
 import { TooltipLayerComponent } from './tooltip-layer.component';
 import { errorMessage } from './errors';
+
+const HELPER_MISMATCH = 'The running Gitroom helper does not match this app. Quit all Gitroom copies and restart the updated app or scripts/dev.sh.';
 
 @Component({
   selector: 'grm-root',
@@ -34,15 +37,21 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   loading = true;
   busy = '';
 
-  cloneUrl = '';
-  cloneDestination = '';
+  provider: Provider = readPreference('provider') === 'bitbucket' ? 'bitbucket' : 'github';
+  protocol: GitProtocol = readPreference('protocol') === 'https' ? 'https' : 'ssh';
+  workspace = readPreference('workspace');
+  remoteLoading = false;
+  remoteError = '';
+  connectionError = '';
+  private remoteRequest = 0;
+  projectKey = '';
   remoteName = '';
   remoteVisibility: 'public' | 'private' | 'internal' = 'private';
   remoteDescription = '';
   remoteSource = '';
   remotePush = true;
   settingsOpen = false;
-  settingsSection: 'github' | 'workspaces' | 'sound' | 'start' | 'buttons' | 'ai' | 'about' = 'github';
+  settingsSection: Provider | 'workspaces' | 'sound' | 'start' | 'buttons' | 'ai' | 'about' = this.provider;
   parkingLotOpen = true;
   private parkedPaths = new Set<string>();
   loginCode = '';
@@ -115,7 +124,67 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     this.settingsOpen = false;
   }
 
-  openSettings(section: typeof this.settingsSection = 'github'): void {
+  get providerName(): string {
+    return this.provider === 'github' ? 'GitHub' : 'Bitbucket';
+  }
+
+  selectProvider(provider: Provider): void {
+    this.settingsSection = provider;
+    if (provider === this.provider) return;
+    this.provider = provider;
+    savePreference('provider', provider);
+    this.stopLoginWatch();
+    this.auth = null;
+    this.connectionError = '';
+    this.remoteName = this.remoteDescription = this.remoteSource = this.projectKey = '';
+    this.remoteVisibility = 'private';
+    this.remotePush = true;
+    this.showMore = false;
+    void this.loadRemote();
+    if (provider === 'github' && this.loginCode) this.watchLogin();
+  }
+
+  selectWorkspace(workspace: string): void {
+    this.workspace = workspace;
+    savePreference('workspace', workspace);
+    void this.loadRemote(this.auth);
+  }
+
+  selectProtocol(protocol: GitProtocol): void {
+    this.protocol = protocol;
+    savePreference('protocol', protocol);
+  }
+
+  private async loadRemote(knownAuth: AuthStatus | null = null): Promise<void> {
+    // A slow provider or workspace must not overwrite a newer selection.
+    const request = ++this.remoteRequest;
+    this.remoteLoading = true;
+    this.remoteError = '';
+    this.connectionError = '';
+    this.remoteRepos = [];
+    try {
+      if (!knownAuth) this.auth = null;
+      const auth = knownAuth ?? await this.repositories.getAuth(this.provider);
+      if (request !== this.remoteRequest) return;
+      this.auth = auth;
+      if (!auth.authenticated) return;
+      if (this.provider === 'bitbucket') {
+        const workspaces = auth.workspaces ?? [];
+        if (!workspaces.includes(this.workspace)) this.workspace = workspaces[0] ?? '';
+        if (!this.workspace) return;
+      }
+      const repos = await this.repositories.getRemoteRepos(this.provider, this.workspace);
+      if (request === this.remoteRequest) this.remoteRepos = repos;
+    } catch (error: unknown) {
+      if (request !== this.remoteRequest) return;
+      this.remoteError = this.provider === 'bitbucket' && error instanceof HttpErrorResponse && error.status === 404
+        ? HELPER_MISMATCH : errorMessage(error);
+    } finally {
+      if (request === this.remoteRequest) this.remoteLoading = false;
+    }
+  }
+
+  openSettings(section: typeof this.settingsSection = this.provider): void {
     this.sounds.play('open');
     this.settingsSection = section;
     this.settingsOpen = true;
@@ -165,6 +234,33 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     this.sounds.play(name);
   }
 
+  async connectBitbucket(email: string, token: HTMLInputElement): Promise<void> {
+    if (this.busy) return;
+    this.connectionError = '';
+    this.busy = 'login';
+    try {
+      // Never send a credential to an old helper left on the app's port.
+      const health = await this.repositories.getHealth();
+      if (!health.ok || health.service !== 'git-repo-manager' || health.api !== this.repositories.apiVersion) {
+        this.connectionError = HELPER_MISMATCH;
+      } else {
+        const auth = await this.repositories.connectBitbucket(email.trim(), token.value.trim());
+        if (auth?.authenticated) {
+          token.value = '';
+          this.toasts.success('Connected to Bitbucket Cloud.');
+          void this.loadRemote(auth);
+          return;
+        }
+        this.connectionError = auth?.message || 'Gitroom could not verify the Bitbucket account. Try connecting again.';
+      }
+    } catch (error: unknown) {
+      this.connectionError = errorMessage(error);
+    } finally {
+      this.busy = '';
+      if (this.connectionError) this.toasts.error(this.connectionError);
+    }
+  }
+
   async signIn(): Promise<void> {
     this.busy = 'login';
     this.loginMessage = '';
@@ -186,12 +282,18 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   async signOut(): Promise<void> {
     this.busy = 'logout';
     try {
-      this.auth = await this.repositories.logout(this.auth?.account ?? null);
-      this.loginCode = '';
-      this.loginUrl = '';
-      this.loginMessage = '';
+      ++this.remoteRequest;
+      this.remoteLoading = false;
+      this.auth = await this.repositories.logout(this.provider, this.auth?.account ?? null);
+      if (this.provider === 'github') {
+        this.loginCode = '';
+        this.loginUrl = '';
+        this.loginMessage = '';
+      }
+      this.remoteError = '';
+      this.connectionError = '';
       this.remoteRepos = [];
-      this.toasts.success('Signed out of GitHub.');
+      this.toasts.success(`Signed out of ${this.providerName}.`);
       this.stopLoginWatch();
     } catch (error: unknown) {
       this.toasts.error(errorMessage(error));
@@ -236,26 +338,18 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       if (!this.selectedRoot) {
         this.selectedRoot = this.savedFolder() || this.roots[0] || '';
       }
-      if (!this.cloneDestination && this.selectedRoot) {
-        this.cloneDestination = `${this.selectedRoot}/new-repository`;
-      }
-      const [healthResult, authResult, localResult, remoteResult] = await Promise.allSettled([
+      void this.loadRemote();
+      const [healthResult, localResult] = await Promise.allSettled([
         this.repositories.getHealth(),
-        this.repositories.getAuth(),
         this.selectedRoot ? this.repositories.getLocalRepos(this.selectedRoot) : Promise.resolve([] as RepoSummary[]),
-        this.repositories.getRemoteRepos(),
       ]);
       const errors: string[] = [];
       // Another Gitroom (or an old dev helper) can hold the port; its missing endpoints would otherwise fail one by one.
       if (healthResult.status === 'fulfilled' && healthResult.value.api !== this.repositories.apiVersion) {
-        errors.push('The Gitroom helper on 127.0.0.1:8787 is an older build, so file previews and newer features will fail. Quit other Gitroom copies or restart scripts/dev.sh.');
+        errors.push(HELPER_MISMATCH);
       }
-      if (authResult.status === 'fulfilled') this.auth = authResult.value;
-      else errors.push(errorMessage(authResult.reason));
       if (localResult.status === 'fulfilled') this.localRepos = localResult.value;
       else errors.push(errorMessage(localResult.reason));
-      if (remoteResult.status === 'fulfilled') this.remoteRepos = remoteResult.value;
-      else errors.push(errorMessage(remoteResult.reason));
       for (const message of new Set(errors)) this.toasts.error(message);
     } catch (error: unknown) {
       this.toasts.error(errorMessage(error));
@@ -313,28 +407,25 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     }
   }
 
-  async copyHere(nameWithOwner: string): Promise<void> {
-    this.cloneUrl = nameWithOwner;
-    this.cloneDestination = '';
-    await this.cloneRepository();
-  }
-
-  async cloneRepository(): Promise<void> {
-    if (!this.cloneUrl) return;
-    if (!this.cloneDestination) {
-      if (!this.selectedRoot) {
-        this.toasts.error('Pick a folder first.');
-        return;
-      }
-      const folder = this.cloneUrl.split('/').pop()?.replace(/\.git$/, '') || 'repository';
-      this.cloneDestination = `${this.selectedRoot}/${folder}`;
+  async copyHere(name: string): Promise<void> {
+    const url = name.trim().replace(/\/+$/, '');
+    if (!url || this.busy) return;
+    if (!this.selectedRoot) {
+      this.toasts.error('Pick a folder first.');
+      return;
     }
+    const folder = url.split('/').pop()?.replace(/\.git$/, '');
+    if (!folder || folder === '.' || folder === '..') {
+      this.toasts.error('Enter a repository name or clone URL.');
+      return;
+    }
+    const root = this.selectedRoot;
     this.busy = 'clone';
     try {
-      const result = await this.repositories.clone(this.cloneUrl, this.cloneDestination);
-      if (result.repo) this.localRepos = [...this.localRepos, result.repo].sort((a, b) => a.path.localeCompare(b.path));
-      this.cloneUrl = '';
-      this.cloneDestination = '';
+      const result = await this.repositories.clone(this.provider, url, `${root}/${folder}`, this.protocol);
+      if (result.repo && root === this.selectedRoot) {
+        this.localRepos = [...this.localRepos, result.repo].sort((a, b) => a.path.localeCompare(b.path));
+      }
       this.toasts.success('Copied onto this Mac.');
       this.sounds.play('success');
     } catch (error: unknown) {
@@ -346,11 +437,16 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   }
 
   async createRepository(): Promise<void> {
-    if (!this.remoteName) return;
+    if (!this.remoteName.trim() || !this.auth?.authenticated || this.busy || this.remoteLoading) return;
+    const bitbucket = this.provider === 'bitbucket';
+    if (bitbucket && !this.workspace) return;
     this.busy = 'create-remote';
     try {
       await this.repositories.createRemote({
-        name: this.remoteName,
+        provider: this.provider,
+        protocol: this.protocol,
+        project: bitbucket ? this.projectKey.trim() || undefined : undefined,
+        name: bitbucket ? `${this.workspace}/${this.remoteName.trim()}` : this.remoteName.trim(),
         visibility: this.remoteVisibility,
         description: this.remoteDescription,
         source: this.remoteSource || undefined,
@@ -358,8 +454,11 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       });
       this.remoteName = '';
       this.remoteDescription = '';
-      this.toasts.success('Made the GitHub repo.');
-      this.remoteRepos = await this.repositories.getRemoteRepos();
+      this.remoteSource = '';
+      this.remoteVisibility = 'private';
+      this.remotePush = true;
+      this.toasts.success(`Made the ${this.providerName} repo.`);
+      void this.loadRemote(this.auth);
     } catch (error: unknown) {
       this.toasts.error(errorMessage(error));
     } finally {
@@ -461,7 +560,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   actionLabel(action: 'fetch' | 'pull' | 'push'): string {
     if (action === 'fetch') return 'Checked for new work.';
     if (action === 'pull') return 'Brought the new work onto this Mac.';
-    return 'Sent your work to GitHub.';
+    return 'Sent your work to the remote.';
   }
 
   replaceRepo(updated: RepoSummary): void {
@@ -481,7 +580,8 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       return;
     }
     try {
-      const auth = await this.repositories.getAuth();
+      const auth = await this.repositories.getAuth('github');
+      if (this.provider !== 'github' || !this.loginCode) return;
       this.auth = auth;
       if (auth.authenticated) {
         this.loginCode = '';
@@ -489,11 +589,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
         this.loginMessage = '';
         this.toasts.success('Signed in to GitHub.');
         this.stopLoginWatch();
-        try {
-          this.remoteRepos = await this.repositories.getRemoteRepos();
-        } catch {
-          this.remoteRepos = [];
-        }
+        void this.loadRemote(auth);
         return;
       }
       if (!auth.pending && auth.login_error) {
@@ -542,6 +638,22 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       console.error(error);
       return null;
     }
+  }
+}
+
+function readPreference(key: string): string {
+  try {
+    return localStorage.getItem(`gitroom.${key}`) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function savePreference(key: string, value: string): void {
+  try {
+    localStorage.setItem(`gitroom.${key}`, value);
+  } catch {
+    // The selection still applies for this visit.
   }
 }
 

@@ -21,8 +21,8 @@
         <strong>Gitroom</strong>
       </div>
     </div>
-    <span class="tip" [attr.data-tip]="railHidden ? 'Show the GitHub sidebar.' : 'Hide the GitHub sidebar.'">
-      <button type="button" class="icon-btn" [class.on]="!railHidden" [attr.aria-pressed]="!railHidden" aria-label="GitHub sidebar" (click)="toggleRail()">
+    <span class="tip" [attr.data-tip]="railHidden ? 'Show the remote sidebar.' : 'Hide the remote sidebar.'">
+      <button type="button" class="icon-btn" [class.on]="!railHidden" [attr.aria-pressed]="!railHidden" aria-label="Remote sidebar" (click)="toggleRail()">
         <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6.25 2.75v10.5"/></svg>
       </button>
     </span>
@@ -33,12 +33,12 @@
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M1.75 8h12.5M8 1.75c2.3 2.4 2.3 10.1 0 12.5M8 1.75c-2.3 2.4-2.3 10.1 0 12.5"/></svg>
         </button>
       </span>
-      <button class="auth-pill" type="button" [class.connected]="auth?.authenticated" (click)="openSettings('github')">
+      <button class="auth-pill" type="button" [class.connected]="auth?.authenticated" (click)="openSettings()">
         <span class="dot"></span>
-        {{ auth?.authenticated ? ('gh · ' + (auth?.account ?? 'signed in')) : 'Sign in to GitHub' }}
+        <span>{{ auth?.authenticated ? (providerName + ' · ' + auth?.account) : 'Sign in to ' + providerName }}</span>
       </button>
-      <span class="tip" data-tip="Look again at this Mac and at GitHub.">
-        <button class="ghost" type="button" (click)="refresh()" [disabled]="loading">{{ loading ? 'Refreshing…' : 'Refresh' }}</button>
+      <span class="tip" data-tip="Refresh local and remote repositories.">
+        <button class="ghost" type="button" (click)="refresh()" [disabled]="loading || !!busy">{{ loading ? 'Refreshing…' : 'Refresh' }}</button>
       </span>
     </div>
   </header>
@@ -46,23 +46,49 @@
   <div class="workspace" [class.rail-hidden]="railHidden">
     <aside class="rail" [attr.inert]="railHidden ? '' : null">
       <div class="rail-head">
-        <div>
-          <p class="eyebrow">GitHub</p>
-          <h2>Repos on GitHub</h2>
+        <div class="provider-picker" role="group" aria-label="Remote provider">
+          <button type="button" [attr.aria-pressed]="provider === 'github'" [disabled]="!!busy" (click)="selectProvider('github')">GitHub</button>
+          <button type="button" [attr.aria-pressed]="provider === 'bitbucket'" [disabled]="!!busy" (click)="selectProvider('bitbucket')">Bitbucket</button>
         </div>
         <span class="count">{{ remoteRepos.length }}</span>
       </div>
+      @if (provider === 'bitbucket') {
+        <div class="remote-options">
+          @if (auth?.workspaces?.length) {
+            <label>Workspace
+              <select [ngModel]="workspace" (ngModelChange)="selectWorkspace($event)" [disabled]="!!busy">
+                @for (slug of auth?.workspaces; track slug) { <option [value]="slug">{{ slug }}</option> }
+              </select>
+            </label>
+          }
+          <label>Git protocol
+            <select [ngModel]="protocol" (ngModelChange)="selectProtocol($event)" [disabled]="!!busy">
+              <option value="ssh">SSH</option>
+              <option value="https">HTTPS</option>
+            </select>
+          </label>
+        </div>
+      }
       <div class="rail-list">
-        @if (!remoteRepos.length) { <p class="empty">Sign in with GitHub to see repos here.</p> }
+        @if (remoteLoading) { <p class="empty" role="status">Checking {{ providerName }}…</p> }
+        @else if (remoteError) { <p class="empty" role="alert">{{ remoteError }}</p> }
+        @else if (!auth?.authenticated) {
+          <div class="empty connect-prompt">
+            <p>Sign in to browse and create repositories on {{ providerName }}.</p>
+            <button type="button" class="ghost" (click)="openSettings()">Connect {{ providerName }}</button>
+          </div>
+        }
+        @else if (provider === 'bitbucket' && !workspace) { <p class="empty">No Bitbucket workspaces found for this account.</p> }
+        @else if (!remoteRepos.length) { <p class="empty">No repositories here yet.</p> }
         @else {
           @for (repo of remoteRepos; track repo.nameWithOwner) {
             <article class="remote-card">
               <div>
                 <a [href]="repo.url" target="_blank" rel="noreferrer"><strong>{{ repo.nameWithOwner }}</strong></a>
-                <span class="visibility">{{ repo.isPrivate ? 'Only me' : 'Everyone' }}</span>
+                <span class="visibility">{{ repo.isPrivate ? 'Private' : 'Public' }}</span>
               </div>
               <p>{{ repo.description || 'No note yet' }}</p>
-              <span class="tip block" data-tip="Put this GitHub repo into the folder you picked.">
+              <span class="tip block" data-tip="Copy this repository into the folder you picked.">
                 <button type="button" (click)="copyHere(repo.nameWithOwner)" [disabled]="!!busy || !auth?.authenticated">Copy here</button>
               </span>
             </article>
@@ -70,25 +96,43 @@
         }
       </div>
       <section class="rail-make">
+        @if (provider === 'bitbucket') {
+          <details [open]="!auth?.authenticated">
+            <summary>Copy by URL</summary>
+            <form (ngSubmit)="copyHere(cloneInput.value)">
+              <label>Bitbucket URL or workspace/repo<input #cloneInput placeholder="git@bitbucket.org:team/app.git" required></label>
+              <button class="ghost" type="submit" [disabled]="!!busy">{{ busy === 'clone' ? 'Copying…' : 'Copy here' }}</button>
+            </form>
+          </details>
+        }
+        @if (auth?.authenticated && (provider === 'github' || workspace)) {
         <form (ngSubmit)="createRepository()">
-          <label>Make a GitHub repo<input name="remoteName" [(ngModel)]="remoteName" placeholder="acme/new-project" required></label>
-          <span class="tip block above" data-tip="Create this repo on GitHub.">
-            <button class="primary" type="submit" [disabled]="busy === 'create-remote' || !auth?.authenticated">{{ busy === 'create-remote' ? 'Making…' : 'Make it' }}</button>
+          <label>Make a repo in {{ provider === 'bitbucket' ? workspace : 'GitHub' }}
+            <input name="remoteName" [(ngModel)]="remoteName" [placeholder]="provider === 'bitbucket' ? 'new-project' : 'acme/new-project'" required>
+          </label>
+          <span class="tip block above" [attr.data-tip]="'Create this repo on ' + providerName + '.'">
+            <button class="primary" type="submit" [disabled]="!!busy || remoteLoading">{{ busy === 'create-remote' ? 'Making…' : 'Make it' }}</button>
           </span>
           <button class="text-toggle" type="button" (click)="showMore = !showMore">{{ showMore ? 'Hide extra choices' : 'Extra choices' }}</button>
           @if (showMore) {
             <label>Who can see it
               <select name="remoteVisibility" [(ngModel)]="remoteVisibility">
-                <option value="private">Only me</option>
-                <option value="public">Everyone</option>
-                <option value="internal">My company</option>
+                <option value="private">Private</option>
+                <option value="public">Public</option>
+                @if (provider === 'github') { <option value="internal">My company</option> }
               </select>
             </label>
-            <label class="check-label"><input type="checkbox" name="remotePush" [(ngModel)]="remotePush"> Send a folder too</label>
+            @if (provider === 'bitbucket') {
+              <label>Project key (optional)<input name="projectKey" [(ngModel)]="projectKey" placeholder="Default project"></label>
+            }
             <label>What it is for<input name="remoteDescription" [(ngModel)]="remoteDescription" placeholder="A short note"></label>
             <label>Folder on this Mac <span class="optional">optional</span><input name="remoteSource" [(ngModel)]="remoteSource" placeholder="/Users/me/Developer/project"></label>
+            @if (remoteSource) {
+              <label class="check-label"><input type="checkbox" name="remotePush" [(ngModel)]="remotePush"> Push current branch</label>
+            }
           }
         </form>
+        }
       </section>
       <div class="rail-foot">
         <button class="settings-toggle" type="button" [class.open]="settingsOpen" [attr.aria-expanded]="settingsOpen" aria-controls="settings-dialog" (click)="openSettings()">
@@ -104,14 +148,14 @@
     <div class="main" [attr.inert]="globeMode ? '' : null">
       <section class="mast" [hidden]="!!openRepo">
         <div class="mast-copy">
-          <p class="eyebrow">On this Mac and on GitHub</p>
+          <p class="eyebrow">On this Mac and on {{ providerName }}</p>
           <h1>Your repos.</h1>
           <p class="lede">Check looks for new work. Bring in downloads it. Send uploads yours.</p>
         </div>
         <div class="mast-stats">
           <div class="hero-stat"><strong>{{ activeLocalRepos.length }}</strong><span>on this page</span></div>
           <div class="hero-stat"><strong>{{ parkedRepos.length }}</strong><span>in parking lot</span></div>
-          <div class="hero-stat"><strong>{{ remoteRepos.length }}</strong><span>GitHub repos</span></div>
+          <div class="hero-stat"><strong>{{ remoteRepos.length }}</strong><span>{{ providerName }} repos</span></div>
         </div>
         <section class="toolbar panel">
           <div class="field grow">
@@ -164,7 +208,7 @@
                       <span class="tip" data-tip="Download new work onto this Mac.">
                         <button type="button" class="bring" (click)="runAction(repo, 'pull')" [disabled]="!!busy">{{ actionBusy(repo, 'pull') ? 'Bringing in…' : 'Bring in' }}</button>
                       </span>
-                      <span class="tip" data-tip="Upload your saved work to GitHub.">
+                      <span class="tip" data-tip="Upload your saved work to the remote.">
                         <button type="button" class="send" (click)="runAction(repo, 'push')" [disabled]="!!busy">{{ actionBusy(repo, 'push') ? 'Sending…' : 'Send' }}</button>
                       </span>
                       <span class="tip" data-tip="Hide this folder from the home list. You can bring it back from the parking lot.">
@@ -239,7 +283,7 @@
               <span class="tip" data-tip="Download new work onto this Mac.">
                 <button type="button" class="bring" (click)="runAction(repo, 'pull')" [disabled]="!!busy">{{ actionBusy(repo, 'pull') ? 'Bringing in…' : 'Bring in' }}</button>
               </span>
-              <span class="tip" data-tip="Upload your saved work to GitHub.">
+              <span class="tip" data-tip="Upload your saved work to the remote.">
                 <button type="button" class="send" (click)="runAction(repo, 'push')" [disabled]="!!busy">{{ actionBusy(repo, 'push') ? 'Sending…' : 'Send' }}</button>
               </span>
             </div>
@@ -269,7 +313,8 @@
         </header>
         <div class="settings-layout">
           <nav class="settings-nav" aria-label="Settings sections">
-            <button type="button" [class.on]="settingsSection === 'github'" (click)="settingsSection = 'github'">GitHub</button>
+            <button type="button" [class.on]="settingsSection === 'github'" [disabled]="!!busy" (click)="selectProvider('github')">GitHub</button>
+            <button type="button" [class.on]="settingsSection === 'bitbucket'" [disabled]="!!busy" (click)="selectProvider('bitbucket')">Bitbucket</button>
             <button type="button" [class.on]="settingsSection === 'workspaces'" (click)="settingsSection = 'workspaces'">Workspaces</button>
             <button type="button" [class.on]="settingsSection === 'sound'" (click)="settingsSection = 'sound'">Sound</button>
             <button type="button" [class.on]="settingsSection === 'start'" (click)="settingsSection = 'start'">How to start</button>
@@ -279,15 +324,41 @@
           </nav>
           <div class="settings-pane">
             @switch (settingsSection) {
+              @case ('bitbucket') {
+                <div class="settings-block">
+                  <span class="settings-label">Bitbucket Cloud</span>
+                  @if (remoteError && !connectionError) { <p role="alert">{{ remoteError }}</p> }
+                  @if (auth?.authenticated) {
+                    <strong>Connected as {{ auth?.account }}</strong>
+                    @if (!auth?.workspaces?.length) { <p>No workspaces were returned for this account. Check your Bitbucket workspace memberships.</p> }
+                    <p>{{ auth?.message }} Signing out removes the saved token from Gitroom.</p>
+                  } @else if (remoteLoading) {
+                    <p>Checking Bitbucket…</p>
+                  } @else {
+                    <p><a href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank" rel="noreferrer">Create a scoped API token</a> for Bitbucket with Read access to Workspaces and Repositories. To create repos, add Admin access to Repositories.</p>
+                    <form class="settings-block" (ngSubmit)="connectBitbucket(email.value, token)" autocomplete="off" ngNativeValidate>
+                      <label>Atlassian email<input #email type="email" required [readOnly]="busy === 'login'"></label>
+                      <label>API token<input #token type="password" required autocomplete="off" [readOnly]="busy === 'login'"></label>
+                      @if (connectionError) { <p role="alert">{{ connectionError }}</p> }
+                      <p>On Mac, Gitroom saves your token in Keychain.</p>
+                      <button class="primary" type="submit" [disabled]="!!busy">{{ busy === 'login' ? 'Connecting…' : 'Connect Bitbucket' }}</button>
+                    </form>
+                  }
+                  @if (auth?.authenticated || (remoteError && !connectionError)) {
+                    <button class="ghost" type="button" (click)="signOut()" [disabled]="!!busy">{{ auth?.authenticated ? 'Sign out' : 'Forget saved account' }}</button>
+                  }
+                  <p>Copy and Send use Git separately. Set up a Bitbucket SSH key or an HTTPS credential helper, then choose the protocol in the sidebar. Existing repositories keep their own remotes.</p>
+                </div>
+              }
               @case ('github') {
                 <div class="settings-block">
                   <span class="settings-label">GitHub</span>
                   <strong>{{ auth?.authenticated ? (auth?.account || 'Signed in') : 'Not signed in' }}</strong>
                   <p>{{ auth?.message ?? 'Checking gh…' }}</p>
                   @if (auth?.authenticated) {
-                    <button class="ghost" type="button" (click)="signOut()" [disabled]="busy === 'logout'">{{ busy === 'logout' ? 'Signing out…' : 'Sign out' }}</button>
+                    <button class="ghost" type="button" (click)="signOut()" [disabled]="!!busy">{{ busy === 'logout' ? 'Signing out…' : 'Sign out' }}</button>
                   } @else {
-                    <button class="primary" type="button" (click)="signIn()" [disabled]="busy === 'login'">{{ busy === 'login' ? 'Opening GitHub…' : 'Sign in' }}</button>
+                    <button class="primary" type="button" (click)="signIn()" [disabled]="!!busy">{{ busy === 'login' ? 'Opening GitHub…' : 'Sign in' }}</button>
                   }
                   @if (loginCode) {
                     <p class="login-code">{{ loginCode }}</p>
@@ -352,9 +423,9 @@
                   <span class="settings-label">The buttons</span>
                   <p><strong>Check</strong> looks for new work. Your files stay as they are.</p>
                   <p><strong>Bring in</strong> downloads new work onto this Mac.</p>
-                  <p><strong>Send</strong> uploads your saved work to GitHub.</p>
-                  <p><strong>Copy here</strong> puts a GitHub repo into the folder you picked.</p>
-                  <p><strong>Make it</strong> creates a repo on GitHub.</p>
+                  <p><strong>Send</strong> uploads your saved work to the repository’s remote.</p>
+                  <p><strong>Copy here</strong> puts a remote repo into the folder you picked.</p>
+                  <p><strong>Make it</strong> creates a repo on the selected provider.</p>
                 </div>
               }
               @case ('ai') {
@@ -378,7 +449,7 @@
                 <div class="settings-block">
                   <span class="settings-label">About</span>
                   <strong>Gitroom</strong>
-                  <p>From <a href="https://www.northeasternsoftware.com" target="_blank" rel="noreferrer">Northeastern Software Services LLC</a>. It uses the <code>git</code> and <code>gh</code> already on this Mac.</p>
+                  <p>From <a href="https://www.northeasternsoftware.com" target="_blank" rel="noreferrer">Northeastern Software Services LLC</a>. It uses Git on this Mac, GitHub CLI for GitHub, and the Bitbucket Cloud API.</p>
                   <p><a href="https://buymeacoffee.com/carlosx" target="_blank" rel="noreferrer">Buy me a coffee</a></p>
                 </div>
               }

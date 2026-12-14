@@ -49,4 +49,4 @@ The DMG lands in `src-tauri/target/universal-apple-darwin/release/bundle/dmg/`. 
 
 No Apple secret is read from the environment or stored in the repo: the script finds the certificate in your keychain and `notarytool` reads the Keychain profile. `.gitignore` blocks certificates, keys, and provisioning profiles.
 
-The app is not sandboxed (`Entitlements.plist` is empty), which is why it ships outside the App Store: the backend runs your installed `git` and `gh` and reads the folders you point it at. It does not store GitHub tokens; it reads the existing `gh auth` session.
+The app is not sandboxed (`Entitlements.plist` is empty), which is why it ships outside the App Store: the backend runs your installed Git and reads the folders you point it at. GitHub uses the optional `gh` CLI’s existing session. Bitbucket Cloud stores its API token in macOS Keychain. Git transfers use your configured SSH key or HTTPS credential helper.

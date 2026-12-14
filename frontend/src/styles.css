@@ -147,6 +147,7 @@ code { color: var(--tide); font-family: ui-monospace, SFMono-Regular, Menlo, mon
   white-space: nowrap;
 }
 .auth-pill.connected { color: var(--success); border-color: rgba(82, 183, 136, 0.45); }
+.auth-pill span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .dot, .state-dot, .repo-icon {
   width: 7px;
   height: 7px;
@@ -272,6 +273,32 @@ input:focus, select:focus, button:focus-visible {
   padding: 16px 16px 12px;
   border-bottom: 1px solid rgba(41, 64, 74, 0.85);
 }
+.provider-picker {
+  display: flex;
+  flex: 1;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--harbor);
+}
+.provider-picker button {
+  flex: 1;
+  padding: 7px 8px;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: var(--fog);
+  font-size: 13px;
+  font-weight: 700;
+}
+.provider-picker button[aria-pressed="true"] { background: var(--deep-sea); color: var(--tide); }
+.remote-options { display: flex; padding: 12px 16px; gap: 10px; border-bottom: 1px solid var(--border); }
+.remote-options label:first-child { flex: 1; min-width: 0; }
+.remote-options select { min-width: 0; padding: 8px; }
+.connect-prompt { display: grid; gap: 14px; justify-items: start; }
+.rail-make details + form { margin-top: 14px; }
+.rail-make:empty { display: none; }
+.rail-list, .rail-make { overflow-wrap: anywhere; }
 
 .rail-list {
   flex: 1 1 auto;
@@ -1037,6 +1064,14 @@ button.toast-message:hover { color: var(--frost); }
 .settings-nav button:hover { background: var(--deep-sea); color: var(--frost); }
 .settings-pane { overflow: auto; padding: 22px 24px; }
 .settings-block { display: grid; gap: 10px; align-content: start; }
+.settings-block [role="alert"] {
+  padding: 10px 12px;
+  border-left: 3px solid var(--error);
+  border-radius: 4px;
+  color: var(--frost);
+  background: color-mix(in srgb, var(--error) 12%, transparent);
+  overflow-wrap: anywhere;
+}
 .settings-block .primary,
 .settings-block .ghost { justify-self: start; }
 .settings-actions { display: flex; gap: 8px; align-items: center; }

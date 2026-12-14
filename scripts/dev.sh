@@ -7,47 +7,62 @@ BIND="${GIT_MANAGER_BIND:-127.0.0.1:8787}"
 export GIT_MANAGER_BIND="$BIND"
 PORT="${GITROOM_PORT:-4200}"
 
+# Each background job owns its process group, including Git and Angular workers.
+set -m
 cleanup() {
-  if [[ -n "${BACK_PID:-}" ]]; then
-    kill "$BACK_PID" 2>/dev/null || true
-    wait "$BACK_PID" 2>/dev/null || true
-  fi
+  trap - EXIT INT TERM HUP
+  local pid
+  for pid in "${UI_PID:-}" "${BACK_PID:-}"; do
+    [[ -z "$pid" ]] || kill -TERM -- "-$pid" 2>/dev/null || true
+  done
+  wait || true
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 if ! command -v cargo >/dev/null; then
   echo "cargo is required. Install Rust from https://rustup.rs" >&2
   exit 1
 fi
-if ! command -v npm >/dev/null; then
-  echo "npm is required." >&2
+if ! command -v node >/dev/null || [[ ! -x "$ROOT/frontend/node_modules/.bin/ng" ]]; then
+  echo "Install Node.js and run npm --prefix frontend install first." >&2
   exit 1
 fi
 
 health="http://${BIND}/api/health"
 if curl -sf "$health" >/dev/null 2>&1; then
-  echo "Gitroom helper is already running at $health"
-else
-  echo "Starting the Gitroom helper on $BIND"
-  (cd "$ROOT/backend" && cargo run) &
-  BACK_PID=$!
-  for _ in $(seq 1 90); do
-    if curl -sf "$health" >/dev/null 2>&1; then
-      break
-    fi
-    if ! kill -0 "$BACK_PID" 2>/dev/null; then
-      echo "The helper stopped before it was ready." >&2
-      exit 1
-    fi
-    sleep 1
-  done
+  echo "A helper is already running at $health. Quit the other Gitroom instance first." >&2
+  exit 1
+fi
+echo "Starting the Gitroom helper on $BIND"
+cargo run --manifest-path "$ROOT/backend/Cargo.toml" &
+BACK_PID=$!
+for _ in $(seq 1 90); do
+  if ! kill -0 "$BACK_PID" 2>/dev/null; then
+    echo "The helper stopped before it was ready." >&2
+    exit 1
+  fi
+  if curl -sf "$health" >/dev/null 2>&1; then break; fi
+  sleep 1
+done
+if ! curl -sf "$health" >/dev/null 2>&1; then
+  echo "The Gitroom helper did not become ready at $health." >&2
+  exit 1
 fi
 
 if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
-  PORT=4317
-  echo "Port 4200 is busy. Using $PORT instead."
+  if [[ "$PORT" == 4200 ]] && ! lsof -nP -iTCP:4317 -sTCP:LISTEN >/dev/null 2>&1; then
+    PORT=4317
+  else
+    echo "Gitroom UI port $PORT is busy. Quit any other development server first." >&2
+    exit 1
+  fi
 fi
 
 echo "Open http://127.0.0.1:${PORT}/"
 cd "$ROOT/frontend"
-exec npx ng serve --host 127.0.0.1 --port "$PORT" --proxy-config proxy.conf.json
+./node_modules/.bin/ng serve --host 127.0.0.1 --port "$PORT" --proxy-config proxy.conf.json &
+UI_PID=$!
+wait "$UI_PID"

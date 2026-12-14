@@ -84,6 +84,9 @@ export interface FileDiff {
   lines: DiffLine[];
 }
 
+export type Provider = 'github' | 'bitbucket';
+export type GitProtocol = 'ssh' | 'https';
+
 export interface RemoteRepo {
   nameWithOwner: string;
   description: string | null;
@@ -97,6 +100,7 @@ export interface AuthStatus {
   authenticated: boolean;
   account: string | null;
   message: string;
+  workspaces?: string[];
   pending?: boolean;
   login_error?: string | null;
 }
@@ -121,18 +125,23 @@ export class RepositoryService {
   }
 
   /** Version of the backend API; matches `API_VERSION` in backend/src/main.rs. */
-  readonly apiVersion = 2;
+  readonly apiVersion = 3;
 
-  getHealth(): Promise<{ ok: boolean; api?: number }> {
-    return firstValueFrom(this.http.get<{ ok: boolean; api?: number }>(this.endpoint('/api/health')));
+  getHealth(): Promise<{ ok: boolean; service: string; api?: number }> {
+    return firstValueFrom(this.http.get<{ ok: boolean; service: string; api?: number }>(this.endpoint('/api/health')));
   }
 
   getConfig(): Promise<ConfigResponse> {
     return firstValueFrom(this.http.get<ConfigResponse>(this.endpoint('/api/config')));
   }
 
-  getAuth(): Promise<AuthStatus> {
-    return firstValueFrom(this.http.get<AuthStatus>(this.endpoint('/api/auth')));
+  getAuth(provider: Provider): Promise<AuthStatus> {
+    const path = provider === 'bitbucket' ? '/api/auth/bitbucket' : '/api/auth';
+    return firstValueFrom(this.http.get<AuthStatus>(this.endpoint(path)));
+  }
+
+  connectBitbucket(email: string, token: string): Promise<AuthStatus> {
+    return firstValueFrom(this.http.post<AuthStatus>(this.endpoint('/api/auth/bitbucket'), { email, token }));
   }
 
   login(): Promise<LoginStart> {
@@ -143,8 +152,9 @@ export class RepositoryService {
     return firstValueFrom(this.http.post<{ ok: boolean; url: string }>(this.endpoint('/api/auth/open'), {}));
   }
 
-  logout(user: string | null): Promise<AuthStatus> {
-    return firstValueFrom(this.http.post<AuthStatus>(this.endpoint('/api/auth/logout'), { user }));
+  logout(provider: Provider, user: string | null): Promise<AuthStatus> {
+    const path = provider === 'bitbucket' ? '/api/auth/bitbucket/logout' : '/api/auth/logout';
+    return firstValueFrom(this.http.post<AuthStatus>(this.endpoint(path), { user }));
   }
 
   getLocalRepos(root: string): Promise<RepoSummary[]> {
@@ -206,12 +216,12 @@ export class RepositoryService {
     return this.endpoint(`/api/local-repos/blob?${query}`);
   }
 
-  getRemoteRepos(): Promise<RemoteRepo[]> {
-    return firstValueFrom(this.http.get<RemoteRepo[]>(this.endpoint('/api/remote-repos')));
+  getRemoteRepos(provider: Provider, workspace: string): Promise<RemoteRepo[]> {
+    return firstValueFrom(this.http.get<RemoteRepo[]>(this.endpoint('/api/remote-repos'), { params: { provider, workspace } }));
   }
 
-  clone(url: string, destination: string): Promise<CommandResponse> {
-    return firstValueFrom(this.http.post<CommandResponse>(this.endpoint('/api/local-repos/clone'), { url, destination }));
+  clone(provider: Provider, url: string, destination: string, protocol: GitProtocol): Promise<CommandResponse> {
+    return firstValueFrom(this.http.post<CommandResponse>(this.endpoint('/api/local-repos/clone'), { provider, url, destination, protocol }));
   }
 
   localAction(path: string, action: 'fetch' | 'pull' | 'push'): Promise<CommandResponse> {
@@ -219,6 +229,9 @@ export class RepositoryService {
   }
 
   createRemote(request: {
+    provider: Provider;
+    protocol: GitProtocol;
+    project?: string;
     name: string;
     visibility: 'public' | 'private' | 'internal';
     description?: string;

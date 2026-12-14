@@ -8,11 +8,11 @@
   @if (changes; as set) {
     <div class="sync-state">
       @if (set.upstream) {
-        <span class="tip" data-tip="Commits here that GitHub does not have yet."><span class="sync-count" [class.live]="set.ahead > 0">↑ {{ set.ahead }}</span></span>
-        <span class="tip" data-tip="Commits on GitHub this Mac does not have yet."><span class="sync-count" [class.live]="set.behind > 0">↓ {{ set.behind }}</span></span>
+        <span class="tip" data-tip="Local commits not in the upstream branch."><span class="sync-count" [class.live]="set.ahead > 0">↑ {{ set.ahead }}</span></span>
+        <span class="tip" data-tip="Upstream commits not on this Mac."><span class="sync-count" [class.live]="set.behind > 0">↓ {{ set.behind }}</span></span>
         <span class="sync-upstream">{{ set.upstream }}</span>
       } @else if (set.branch) {
-        <span class="sync-upstream">Not on GitHub yet</span>
+        <span class="sync-upstream">No upstream yet</span>
       }
     </div>
   }
@@ -102,7 +102,7 @@
         @if (conflictCount) { <p class="commit-warn">Resolve {{ conflictCount }} conflicted {{ conflictCount === 1 ? 'file' : 'files' }}, then stage {{ conflictCount === 1 ? 'it' : 'them' }}.</p> }
         <div class="commit-actions">
           <button type="submit" class="ghost" [disabled]="!canCommit">{{ busy === 'commit' ? 'Committing…' : 'Commit ' + stagedCount + (stagedCount === 1 ? ' file' : ' files') }}</button>
-          <span class="tip above" data-tip="Commit, then upload it to GitHub.">
+          <span class="tip above" data-tip="Commit, then upload it to the remote.">
             <button type="button" class="primary" [disabled]="!canCommit" (click)="commit(true)">Commit &amp; send</button>
           </span>
         </div>

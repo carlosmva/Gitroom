@@ -37,10 +37,15 @@ You can also start the process yourself with `npm start`. A client that launches
 - `list_mac_repos` lists folders on this Mac
 - `list_github_repos` lists repos for the signed-in GitHub account
 - `github_status` says whether `gh` is signed in
+- `bitbucket_status` shows the connected Bitbucket Cloud account and workspace slugs
+- `list_bitbucket_repos` lists repositories in a Bitbucket `workspace`
 - `check_repo` looks for new work (`git fetch`)
 - `bring_in` downloads new work (`git pull --ff-only`)
 - `send_changes` uploads saved work (`git push`)
-- `copy_repo` copies a GitHub repo onto this Mac
+- `copy_repo` copies a GitHub or Bitbucket Cloud repo onto this Mac. Use `provider: "bitbucket"` for a `workspace/repo` name or paste a credential-free Bitbucket clone URL.
 - `make_github_repo` creates a GitHub repo
+- `make_bitbucket_repo` creates a private or public `workspace/repo`, optionally in a `project` (key). Supply `folder` to add `origin` and push, or set `sendFolder: false` to skip the push.
+
+Connect Bitbucket in Gitroom Settings, not through the MCP client. Bitbucket copies and new remotes default to `protocol: "ssh"`; use `"https"` for Git’s credential helper. Explicit URLs determine their own protocol.
 
 Locked folders such as Trash are skipped.

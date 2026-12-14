@@ -2,12 +2,22 @@
 name = "git-repo-manager"
 version = "1.0.0"
 edition = "2021"
-description = "Local-first Git and GitHub repository manager"
+description = "Local-first Git, GitHub and Bitbucket Cloud repository manager"
 license = "MIT"
 
 [dependencies]
 axum = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "net", "process", "rt-multi-thread"] }
 tower-http = { version = "0.6", features = ["cors", "fs"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+
+[dev-dependencies]
+tempfile = "3"

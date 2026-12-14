@@ -11,10 +11,10 @@ if ! command -v cargo >/dev/null; then
   echo "cargo is required; install Rust from https://rustup.rs" >&2
   exit 1
 fi
-if ! command -v gh >/dev/null; then
-  echo "gh is required; install GitHub CLI and run gh auth login" >&2
+if ! command -v git >/dev/null; then
+  echo "git is required" >&2
   exit 1
 fi
 
 cd "$ROOT/backend"
-cargo run
+exec cargo run

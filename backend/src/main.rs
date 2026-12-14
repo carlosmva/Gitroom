@@ -1,3 +1,5 @@
+mod bitbucket;
+
 use axum::{
     extract::{Query, State},
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
@@ -19,6 +21,7 @@ use tower_http::{cors::{AllowOrigin, CorsLayer}, services::ServeDir};
 #[derive(Clone)]
 struct AppState {
     roots: Arc<Mutex<Vec<PathBuf>>>,
+    bitbucket: bitbucket::Client,
 }
 
 #[derive(Debug, Serialize)]
@@ -26,6 +29,7 @@ struct ApiErrorBody {
     error: String,
 }
 
+#[derive(Debug)]
 struct ApiError {
     status: StatusCode,
     message: String,
@@ -134,8 +138,27 @@ struct TreeBuilder {
     files: BTreeMap<String, String>,
 }
 
+#[derive(Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Provider {
+    #[default]
+    Github,
+    Bitbucket,
+}
+
+#[derive(Debug, Deserialize)]
+struct RemoteQuery {
+    #[serde(default)]
+    provider: Provider,
+    workspace: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 struct CloneRequest {
+    #[serde(default)]
+    provider: Provider,
+    #[serde(default)]
+    protocol: bitbucket::Protocol,
     url: String,
     destination: String,
 }
@@ -170,6 +193,11 @@ struct RemoteRepo {
 
 #[derive(Debug, Deserialize)]
 struct RemoteCreateRequest {
+    #[serde(default)]
+    provider: Provider,
+    #[serde(default)]
+    protocol: bitbucket::Protocol,
+    project: Option<String>,
     name: String,
     visibility: Visibility,
     description: Option<String>,
@@ -195,7 +223,10 @@ struct CommandOutput {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let roots = configured_roots();
-    let state = AppState { roots: Arc::new(Mutex::new(roots)) };
+    let state = AppState {
+        roots: Arc::new(Mutex::new(roots)),
+        bitbucket: bitbucket::Client::new()?,
+    };
     let bind = env::var("GIT_MANAGER_BIND").unwrap_or_else(|_| "127.0.0.1:8787".to_string());
     let web_dist = env::var("GIT_MANAGER_WEB_DIST").ok();
 
@@ -203,6 +234,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if env::var_os("GIT_MANAGER_EXIT_ON_STDIN_EOF").is_some() {
         std::thread::spawn(|| {
             let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            // On a force-quit the desktop exit hook cannot run. Signal only a group
+            // led by this helper, never the parent terminal's process group.
+            #[cfg(unix)]
+            unsafe {
+                let pid = libc::getpid();
+                if libc::getpgrp() == pid {
+                    libc::killpg(pid, libc::SIGTERM);
+                }
+            }
             std::process::exit(0);
         });
     }
@@ -214,6 +254,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/auth/login", post(auth_login))
         .route("/api/auth/open", post(auth_open))
         .route("/api/auth/logout", post(auth_logout))
+        .route("/api/auth/bitbucket", get(bitbucket::status).post(bitbucket::login))
+        .route("/api/auth/bitbucket/logout", post(bitbucket::logout))
         .route("/api/local-repos", get(local_repos))
         .route("/api/local-repos/branches", get(list_branches))
         .route("/api/local-repos/branch", post(switch_branch))
@@ -266,7 +308,7 @@ async fn config(State(state): State<AppState>) -> Json<ConfigResponse> {
 /// Bumped whenever an endpoint the UI depends on is added or changes shape. The UI compares it with
 /// the version it was built for, so a stale helper left running on the port is reported instead of
 /// failing request by request.
-const API_VERSION: u32 = 2;
+const API_VERSION: u32 = 3;
 
 async fn health() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "ok": true, "service": "git-repo-manager", "api": API_VERSION }))
@@ -546,20 +588,20 @@ async fn clone_repo(
         return Err(ApiError::bad_request("Clone destination already exists"));
     }
 
-    let args = vec![
-        "repo".to_string(),
-        "clone".to_string(),
-        request.url.clone(),
-        destination.display().to_string(),
-    ];
-    let output = run_command_owned("gh", &args, None).await?;
+    let destination_arg = destination.to_string_lossy();
+    let bitbucket_url = bitbucket::clone_url(&request)?;
+    let (command, output) = if let Some(url) = &bitbucket_url {
+        ("git clone", run_command("git", &["clone", "--", url, &destination_arg], None).await?)
+    } else {
+        ("gh repo clone", run_command("gh", &["repo", "clone", &request.url, &destination_arg], None).await?)
+    };
     if !output.success {
-        return Err(ApiError::upstream(command_error("gh repo clone", &output)));
+        return Err(ApiError::upstream(command_error(command, &output)));
     }
     let repo = repo_summary(&destination).await?;
     Ok(Json(CommandResponse {
         ok: true,
-        message: format!("Cloned {}", request.url),
+        message: format!("Cloned {}", bitbucket_url.as_deref().unwrap_or(&request.url)),
         repo: Some(repo),
     }))
 }
@@ -1361,7 +1403,13 @@ async fn local_action(
     }))
 }
 
-async fn remote_repos() -> Result<Json<Vec<RemoteRepo>>, ApiError> {
+async fn remote_repos(
+    State(state): State<AppState>,
+    Query(query): Query<RemoteQuery>,
+) -> Result<Json<Vec<RemoteRepo>>, ApiError> {
+    if query.provider == Provider::Bitbucket {
+        return state.bitbucket.repositories(query.workspace.as_deref().unwrap_or_default()).await.map(Json);
+    }
     let args = vec![
         "repo".to_string(),
         "list".to_string(),
@@ -1383,6 +1431,9 @@ async fn create_remote_repo(
     State(state): State<AppState>,
     Json(request): Json<RemoteCreateRequest>,
 ) -> Result<Json<CommandResponse>, ApiError> {
+    if request.provider == Provider::Bitbucket {
+        return state.bitbucket.create(request, &state.roots).await.map(Json);
+    }
     if request.name.trim().is_empty()
         || request.name.starts_with('-')
         || request.name.chars().any(char::is_whitespace)

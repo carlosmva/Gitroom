@@ -50,6 +50,18 @@ server.registerTool('github_status', {
   folders: await call('/api/config'),
 }));
 
+server.registerTool('bitbucket_status', {
+  description: 'Show the connected Bitbucket Cloud account and available workspace slugs. Connect in Gitroom Settings.',
+  inputSchema: {},
+}, async () => text(await call('/api/auth/bitbucket')));
+
+server.registerTool('list_bitbucket_repos', {
+  description: 'List Bitbucket Cloud repositories in a workspace from bitbucket_status.',
+  inputSchema: { workspace: z.string().min(1) },
+}, async ({ workspace }) => text(await call(`/api/remote-repos?provider=bitbucket&workspace=${encodeURIComponent(workspace)}`)));
+
+const protocol = z.enum(['ssh', 'https']).optional().describe('Bitbucket Git protocol for a new remote. Defaults to SSH.');
+
 server.registerTool('check_repo', {
   description: 'Check a repo on this Mac for new work. Same as the Check button (git fetch).',
   inputSchema: { path: z.string().describe('Absolute path of the repo on this Mac.') },
@@ -78,15 +90,37 @@ server.registerTool('send_changes', {
 })));
 
 server.registerTool('copy_repo', {
-  description: 'Copy a GitHub repo onto this Mac. Same as Copy here (gh repo clone).',
+  description: 'Copy a GitHub or Bitbucket Cloud repository onto this Mac.',
   inputSchema: {
-    name: z.string().describe('GitHub name, like acme/platform, or a clone URL.'),
+    provider: z.enum(['github', 'bitbucket']).optional().describe('Provider for shorthand names. Defaults to GitHub.'),
+    name: z.string().describe('owner/repo, workspace/repo or a clone URL without credentials.'),
+    protocol,
     folder: z.string().describe('Absolute destination folder, which must not exist yet.'),
   },
-}, async ({ name, folder }) => text(await call('/api/local-repos/clone', {
+}, async ({ provider, name, folder, protocol }) => text(await call('/api/local-repos/clone', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ url: name, destination: folder }),
+  body: JSON.stringify({ provider, url: name, destination: folder, protocol }),
+})));
+
+server.registerTool('make_bitbucket_repo', {
+  description: 'Create a Bitbucket Cloud repository, optionally adding origin to a local Git repo and pushing its current branch.',
+  inputSchema: {
+    name: z.string().describe('Workspace and repository slug, like acme/new-project.'),
+    project: z.string().optional().describe('Bitbucket project key.'),
+    who: z.enum(['private', 'public']).optional(),
+    note: z.string().optional(),
+    folder: z.string().optional().describe('Absolute path of a Git repo without origin.'),
+    sendFolder: z.boolean().optional().describe('Push the branch when a folder is set. Defaults to true.'),
+    protocol,
+  },
+}, async ({ name, project, who, note, folder, sendFolder, protocol }) => text(await call('/api/remote-repos', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({
+    provider: 'bitbucket', name, project, protocol, visibility: who ?? 'private',
+    description: note, source: folder, push: sendFolder ?? true,
+  }),
 })));
 
 server.registerTool('make_github_repo', {
