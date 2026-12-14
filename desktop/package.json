@@ -7,7 +7,9 @@
     "dev": "./scripts/prepare-sidecar.sh --debug && tauri dev",
     "build": "./scripts/prepare-sidecar.sh --release && tauri build",
     "build:app": "./scripts/prepare-sidecar.sh --release && tauri build --bundles app",
-    "xcode:debug": "./scripts/prepare-sidecar.sh --debug && tauri build --debug --bundles app"
+    "xcode:debug": "./scripts/prepare-sidecar.sh --debug && tauri build --debug --bundles app",
+    "release": "./scripts/release-macos.sh",
+    "release:check": "./scripts/release-macos.sh --unsigned"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.9.0"

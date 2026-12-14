@@ -75,10 +75,11 @@ The repository includes a Tauri 2 macOS shell in [`desktop/`](desktop/). It pack
 cd desktop
 npm install
 npm run dev        # Tauri desktop development window
-npm run build:app  # signed-build-ready .app
+npm run build:app  # unsigned .app for this Mac
+npm run release    # universal DMG, Developer ID signed and notarized
 ```
 
-The sidecar preparation script builds the backend for the active Apple target triple and copies it into the Tauri external-binary directory. See [`desktop/README.md`](desktop/README.md) for Xcode signing, entitlements, universal builds, and notarization.
+Gitroom ships outside the Mac App Store. See [`desktop/README.md`](desktop/README.md#release-for-direct-download) for the one-time signing and notarization setup.
 
 ## API shape
 

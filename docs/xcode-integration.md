@@ -19,8 +19,6 @@ The build script:
 
 The sidecar listens on `127.0.0.1:8787`; the Tauri Angular service uses that API base only inside the Tauri host. Browser development keeps using the Angular proxy.
 
-## Xcode and signing
+## Signing and release
 
-Use the generated macOS artifacts from the Tauri build workflow for Apple signing, archive, and notarization. Set the team and signing identity in the local Xcode/CI environment, and change `identifier` in `desktop/src-tauri/tauri.conf.json` before shipping.
-
-For a universal release, prepare both `aarch64-apple-darwin` and `x86_64-apple-darwin` sidecars before packaging.
+Gitroom ships outside the Mac App Store, signed with a Developer ID and notarized. `npm run release` in `desktop/` builds the universal app, signs it, notarizes and staples the DMG, and checks the result with Gatekeeper. See [`desktop/README.md`](../desktop/README.md#release-for-direct-download) for the one-time certificate and Keychain setup. The bundle identifier is `com.northeasternsoftware.gitroom`.

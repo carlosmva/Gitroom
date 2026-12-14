@@ -1,37 +1,62 @@
 #!/usr/bin/env bash
+# Builds the Rust backend and places it where Tauri looks for the sidecar:
+# src-tauri/binaries/git-repo-manager-<target-triple>.
+#
+#   prepare-sidecar.sh [--debug|--release] [--target <triple>]
+#
+# The target defaults to TAURI_ENV_TARGET_TRIPLE, then the host. `universal-apple-darwin` builds both
+# Mac architectures and merges them with lipo, which is what `tauri build --target universal-apple-darwin` expects.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BACKEND="$ROOT/../backend"
 PROFILE="debug"
-if [[ "${1:-}" == "--release" ]]; then
-  PROFILE="release"
-fi
+TARGET="${TAURI_ENV_TARGET_TRIPLE:-}"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --release) PROFILE="release" ;;
+    --debug) PROFILE="debug" ;;
+    --target) TARGET="${2:?--target needs a triple}"; shift ;;
+    *) echo "Unknown option: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
 
 if ! command -v cargo >/dev/null 2>&1; then
   echo "cargo is required to build the Gitroom backend sidecar" >&2
   exit 1
 fi
-
-TARGET="${TAURI_ENV_TARGET_TRIPLE:-$(rustc -vV | awk '/^host: / { print $2 }')}"
+TARGET="${TARGET:-$(rustc -vV | awk '/^host: / { print $2 }')}"
 if [[ -z "$TARGET" ]]; then
   echo "Could not determine the Rust target triple" >&2
   exit 1
 fi
 
-CARGO_ARGS=(build --manifest-path "$ROOT/../backend/Cargo.toml" --target "$TARGET")
-if [[ "$PROFILE" == "release" ]]; then
-  CARGO_ARGS+=(--release)
-fi
-cargo "${CARGO_ARGS[@]}"
+build_one() {
+  local triple="$1"
+  local args=(build --manifest-path "$BACKEND/Cargo.toml" --target "$triple")
+  [[ "$PROFILE" == "release" ]] && args+=(--release)
+  cargo "${args[@]}"
+  local binary="$BACKEND/target/$triple/$PROFILE/git-repo-manager"
+  if [[ ! -x "$binary" ]]; then
+    echo "Backend binary was not produced at $binary" >&2
+    exit 1
+  fi
+  printf '%s' "$binary"
+}
 
-SOURCE="$ROOT/../backend/target/$TARGET/$PROFILE/git-repo-manager"
-DESTINATION="$ROOT/src-tauri/binaries/git-repo-manager-$TARGET"
-if [[ ! -x "$SOURCE" ]]; then
-  echo "Backend binary was not produced at $SOURCE" >&2
-  exit 1
+BINARIES="$ROOT/src-tauri/binaries"
+rm -f "$BINARIES"/git-repo-manager-*
+if [[ "$TARGET" == "universal-apple-darwin" ]]; then
+  # Tauri compiles each architecture on its own (each checks for its own sidecar), then bundles the merged one.
+  for triple in aarch64-apple-darwin x86_64-apple-darwin; do
+    cp "$(build_one "$triple")" "$BINARIES/git-repo-manager-$triple"
+  done
+  lipo -create "$BINARIES/git-repo-manager-aarch64-apple-darwin" "$BINARIES/git-repo-manager-x86_64-apple-darwin" \
+    -output "$BINARIES/git-repo-manager-universal-apple-darwin"
+else
+  cp "$(build_one "$TARGET")" "$BINARIES/git-repo-manager-$TARGET"
 fi
-
-rm -f "$ROOT"/src-tauri/binaries/git-repo-manager-*
-cp "$SOURCE" "$DESTINATION"
-chmod +x "$DESTINATION"
-echo "Prepared $DESTINATION"
+chmod +x "$BINARIES"/git-repo-manager-*
+echo "Prepared: $(cd "$BINARIES" && ls git-repo-manager-* | tr '\n' ' ')"

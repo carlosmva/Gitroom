@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Gitroom",
   "version": "1.0.0",
-  "identifier": "com.carlosmartinez.gitroom",
+  "identifier": "com.northeasternsoftware.gitroom",
   "build": {
     "beforeDevCommand": "npm --prefix ../frontend start",
     "devUrl": "http://localhost:4200",
@@ -32,6 +32,9 @@
   "bundle": {
     "active": true,
     "targets": ["app", "dmg"],
+    "category": "DeveloperTool",
+    "publisher": "Northeastern Software Services LLC",
+    "copyright": "Copyright © 2026 Northeastern Software Services LLC",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -42,6 +45,7 @@
     "externalBin": ["binaries/git-repo-manager"],
     "macOS": {
       "minimumSystemVersion": "13.0",
+      "hardenedRuntime": true,
       "entitlements": "Entitlements.plist"
     }
   }

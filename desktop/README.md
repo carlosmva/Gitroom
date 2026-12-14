@@ -19,17 +19,34 @@ The script compiles the Rust backend as a Tauri sidecar, starts Angular at `loca
 npm run build:app
 ```
 
-This produces a `.app` bundle. `npm run build` also creates a DMG when the local Apple signing/build environment is configured.
-
-The sidecar must be compiled for the Tauri target triple and placed under `src-tauri/binaries/`; `scripts/prepare-sidecar.sh` does that automatically. Tauri's macOS bundle is Xcode-compatible: open the generated native project/artifacts from the Tauri build workflow in Xcode for signing, entitlements, archive, or notarization.
+This produces an unsigned `.app` for your own Mac. `scripts/prepare-sidecar.sh` compiles the Rust backend for the target triple and places it under `src-tauri/binaries/`; pass `--target universal-apple-darwin` to build both Mac architectures and merge them.
 
 The macOS icon source is `src-tauri/icons/icon.svg`; regenerate platform assets with `npx tauri icon src-tauri/icons/icon.svg`.
 
-## Xcode and signing
+## Release for direct download
 
-- Set the Apple team and signing identity in Xcode or your CI keychain.
-- Keep the empty `Entitlements.plist` unsandboxed for development. App Sandbox distribution requires a security-scoped bookmark flow for user-selected workspace roots.
-- Change `identifier` in `src-tauri/tauri.conf.json` before shipping.
-- Build both `aarch64-apple-darwin` and `x86_64-apple-darwin` sidecars for a universal release, then run Tauri's universal bundle workflow.
+Gitroom ships outside the Mac App Store as a universal DMG signed with a Developer ID and notarized by Apple, so it opens without Gatekeeper warnings. The bundle identifier is `com.northeasternsoftware.gitroom`.
 
-The desktop frame does not store GitHub tokens. The sidecar continues to call the user's installed `git` and `gh` binaries and reads the existing `gh auth` session.
+One-time setup:
+
+1. Create a **Developer ID Application** certificate at developer.apple.com → Certificates (only the Account Holder can) and open the downloaded `.cer` to install it.
+2. Create an app-specific password at account.apple.com, then store notarization credentials in your Keychain:
+
+   ```bash
+   xcrun notarytool store-credentials gitroom --apple-id <you@example.com> --team-id <TEAMID>
+   ```
+
+3. Install both Rust targets: `rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
+
+Each release:
+
+```bash
+npm run release        # build, sign, notarize, staple, and check with Gatekeeper
+npm run release:check  # same build, ad-hoc signed and not notarized, to test the pipeline
+```
+
+The DMG lands in `src-tauri/target/universal-apple-darwin/release/bundle/dmg/`. Publish it with `gh release create v1.0.0 <path-to-dmg>`.
+
+No Apple secret is read from the environment or stored in the repo: the script finds the certificate in your keychain and `notarytool` reads the Keychain profile. `.gitignore` blocks certificates, keys, and provisioning profiles.
+
+The app is not sandboxed (`Entitlements.plist` is empty), which is why it ships outside the App Store: the backend runs your installed `git` and `gh` and reads the folders you point it at. It does not store GitHub tokens; it reads the existing `gh auth` session.

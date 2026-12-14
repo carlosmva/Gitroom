@@ -7,3 +7,10 @@ desktop/src-tauri/target/
 desktop/src-tauri/gen/
 desktop/src-tauri/binaries/git-repo-manager-*
 !desktop/src-tauri/binaries/.gitkeep
+# Signing and notarization material must never reach this public repo.
+*.p8
+*.p12
+*.cer
+*.provisionprofile
+*.mobileprovision
+private_keys/
