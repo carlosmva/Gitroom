@@ -2,6 +2,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { AfterViewInit, Component, ElementRef, HostListener, OnDestroy, ViewChild, inject } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
+import { open } from '@tauri-apps/plugin-dialog';
 import { AuthStatus, GitProtocol, Provider, RemoteRepo, RepoSummary, RepositoryService } from './repository.service';
 import { SignalField } from './signal-field';
 import { SOUND_THEMES, SoundTheme, UiSoundName, UiSoundsService } from './ui-sounds.service';
@@ -10,13 +11,14 @@ import { ToastStackComponent } from './toast-stack.component';
 import { RepoDetailComponent } from './repo-detail.component';
 import { TooltipLayerComponent } from './tooltip-layer.component';
 import { errorMessage } from './errors';
+import { DisplayPathPipe } from './display-path.pipe';
 
 const HELPER_MISMATCH = 'The running Gitroom helper does not match this app. Quit all Gitroom copies and restart the updated app or scripts/dev.sh.';
 
 @Component({
   selector: 'grm-root',
   standalone: true,
-  imports: [CommonModule, FormsModule, ToastStackComponent, RepoDetailComponent, TooltipLayerComponent],
+  imports: [CommonModule, FormsModule, DisplayPathPipe, ToastStackComponent, RepoDetailComponent, TooltipLayerComponent],
   templateUrl: './app.component.html',
 })
 export class AppComponent implements AfterViewInit, OnDestroy {
@@ -30,11 +32,13 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   private planet: SignalField | null = null;
 
   roots: string[] = [];
+  platform = '';
   selectedRoot = '';
   localRepos: RepoSummary[] = [];
   remoteRepos: RemoteRepo[] = [];
   auth: AuthStatus | null = null;
   loading = true;
+  localError = '';
   busy = '';
 
   provider: Provider = readPreference('provider') === 'bitbucket' ? 'bitbucket' : 'github';
@@ -126,6 +130,15 @@ export class AppComponent implements AfterViewInit, OnDestroy {
 
   get providerName(): string {
     return this.provider === 'github' ? 'GitHub' : 'Bitbucket';
+  }
+
+  get platformName(): string {
+    switch (this.platform) {
+      case 'macos': return 'Mac';
+      case 'windows': return 'Windows';
+      case 'linux': return 'Linux';
+      default: return 'computer';
+    }
   }
 
   selectProvider(provider: Provider): void {
@@ -332,9 +345,11 @@ export class AppComponent implements AfterViewInit, OnDestroy {
 
   async refresh(): Promise<void> {
     this.loading = true;
+    this.localError = '';
     try {
       const config = await this.repositories.getConfig();
       this.roots = config.roots;
+      this.platform = config.platform;
       if (!this.selectedRoot) {
         this.selectedRoot = this.savedFolder() || this.roots[0] || '';
       }
@@ -349,16 +364,17 @@ export class AppComponent implements AfterViewInit, OnDestroy {
         errors.push(HELPER_MISMATCH);
       }
       if (localResult.status === 'fulfilled') this.localRepos = localResult.value;
-      else errors.push(errorMessage(localResult.reason));
+      else this.localError = errorMessage(localResult.reason);
       for (const message of new Set(errors)) this.toasts.error(message);
     } catch (error: unknown) {
-      this.toasts.error(errorMessage(error));
+      this.localError = errorMessage(error);
     } finally {
       this.loading = false;
     }
   }
 
   async changeRoot(): Promise<void> {
+    this.localError = '';
     this.selectedRoot = this.selectedRoot.trim();
     if (!this.selectedRoot) {
       this.toasts.error('Type a folder path, or press Choose.');
@@ -372,18 +388,27 @@ export class AppComponent implements AfterViewInit, OnDestroy {
         this.roots = [...this.roots, this.selectedRoot];
       }
     } catch (error: unknown) {
-      this.toasts.error(errorMessage(error));
+      this.localError = errorMessage(error);
     }
   }
 
   async chooseFolder(): Promise<void> {
-    const picked = await this.invoke<string | null>('pick_folder');
-    if (!picked) {
-      this.folderInput?.nativeElement.focus();
-      return;
+    try {
+      const picked = await open({
+        directory: true,
+        multiple: false,
+        title: `Choose a folder on this ${this.platformName}`,
+      });
+      const path = Array.isArray(picked) ? picked[0] : picked;
+      if (!path) {
+        this.folderInput?.nativeElement.focus();
+        return;
+      }
+      this.selectedRoot = path;
+      await this.changeRoot();
+    } catch (error: unknown) {
+      this.toasts.error(errorMessage(error));
     }
-    this.selectedRoot = picked;
-    await this.changeRoot();
   }
 
   uiClick(): void {
@@ -426,7 +451,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       if (result.repo && root === this.selectedRoot) {
         this.localRepos = [...this.localRepos, result.repo].sort((a, b) => a.path.localeCompare(b.path));
       }
-      this.toasts.success('Copied onto this Mac.');
+      this.toasts.success(`Copied onto this ${this.platformName}.`);
       this.sounds.play('success');
     } catch (error: unknown) {
       this.toasts.error(errorMessage(error));
@@ -559,7 +584,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
 
   actionLabel(action: 'fetch' | 'pull' | 'push'): string {
     if (action === 'fetch') return 'Checked for new work.';
-    if (action === 'pull') return 'Brought the new work onto this Mac.';
+    if (action === 'pull') return `Brought the new work onto this ${this.platformName}.`;
     return 'Sent your work to the remote.';
   }
 

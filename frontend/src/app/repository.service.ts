@@ -112,7 +112,7 @@ export interface LoginStart {
   message: string;
 }
 
-interface ConfigResponse { roots: string[]; }
+interface ConfigResponse { roots: string[]; platform: string; }
 interface CommandResponse { ok: boolean; message: string; repo: RepoSummary | null; }
 
 @Injectable({ providedIn: 'root' })
@@ -125,7 +125,7 @@ export class RepositoryService {
   }
 
   /** Version of the backend API; matches `API_VERSION` in backend/src/main.rs. */
-  readonly apiVersion = 3;
+  readonly apiVersion = 4;
 
   getHealth(): Promise<{ ok: boolean; service: string; api?: number }> {
     return firstValueFrom(this.http.get<{ ok: boolean; service: string; api?: number }>(this.endpoint('/api/health')));

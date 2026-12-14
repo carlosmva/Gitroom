@@ -126,7 +126,7 @@
               <label>Project key (optional)<input name="projectKey" [(ngModel)]="projectKey" placeholder="Default project"></label>
             }
             <label>What it is for<input name="remoteDescription" [(ngModel)]="remoteDescription" placeholder="A short note"></label>
-            <label>Folder on this Mac <span class="optional">optional</span><input name="remoteSource" [(ngModel)]="remoteSource" placeholder="/Users/me/Developer/project"></label>
+            <label>Folder on this {{ platformName }} <span class="optional">optional</span><input name="remoteSource" [(ngModel)]="remoteSource" placeholder="Path to local project folder"></label>
             @if (remoteSource) {
               <label class="check-label"><input type="checkbox" name="remotePush" [(ngModel)]="remotePush"> Push current branch</label>
             }
@@ -148,7 +148,7 @@
     <div class="main" [attr.inert]="globeMode ? '' : null">
       <section class="mast" [hidden]="!!openRepo">
         <div class="mast-copy">
-          <p class="eyebrow">On this Mac and on {{ providerName }}</p>
+          <p class="eyebrow">On this {{ platformName }} and on {{ providerName }}</p>
           <h1>Your repos.</h1>
           <p class="lede">Check looks for new work. Bring in downloads it. Send uploads yours.</p>
         </div>
@@ -161,9 +161,9 @@
           <div class="field grow">
             <label for="root">Look in this folder</label>
             <div class="folder-pick">
-              <input #folderInput id="root" name="selectedRoot" [(ngModel)]="selectedRoot" list="known-folders" placeholder="/Users/you/Documents" autocomplete="off" (keydown.enter)="changeRoot()">
+              <input #folderInput id="root" name="selectedRoot" [ngModel]="selectedRoot | displayPath" (ngModelChange)="selectedRoot = $event" list="known-folders" placeholder="Path to a folder" autocomplete="off" (keydown.enter)="changeRoot()">
               <datalist id="known-folders">
-                @for (root of roots; track root) { <option [value]="root"></option> }
+                @for (root of roots; track root) { <option [value]="root | displayPath"></option> }
               </datalist>
               <button class="ghost" type="button" (click)="chooseFolder()">Choose</button>
               <button class="ghost" type="button" (click)="changeRoot()">Look</button>
@@ -179,10 +179,11 @@
       <div #stage class="stage" [hidden]="!!openRepo">
           <section class="panel project-board">
             <div class="section-heading">
-              <div><p class="eyebrow">This Mac</p><h2>Folders on this Mac</h2></div>
+              <div><p class="eyebrow">This {{ platformName }}</p><h2>Folders on this {{ platformName }}</h2></div>
               <span class="count">{{ visibleLocalRepos.length }}</span>
             </div>
             @if (loading) { <p class="empty">Looking for repos…</p> }
+            @else if (localError) { <p class="empty" role="alert">{{ localError }}</p> }
             @else if (!selectedRoot) { <p class="empty">Type a folder path above, then press Look.</p> }
             @else if (!localRepos.length) { <p class="empty">No repos in this folder.</p> }
             @else if (!visibleLocalRepos.length) { <p class="empty">No folders match that search.</p> }
@@ -196,7 +197,7 @@
                         <strong>{{ repo.name }}</strong>
                         <span class="branch">{{ repo.branch ?? 'detached HEAD' }}</span>
                       </div>
-                      <p>{{ repo.path }}</p>
+                      <p>{{ repo.path | displayPath }}</p>
                     </div>
                     <div class="repo-state" [class.dirty]="!repo.clean">
                       <span class="state-dot"></span>{{ repo.clean ? 'All saved' : repo.changed_files + ' to send' }}
@@ -205,7 +206,7 @@
                       <span class="tip" data-tip="Look for new work. Your files stay as they are.">
                         <button type="button" (click)="runAction(repo, 'fetch')" [disabled]="!!busy">{{ actionBusy(repo, 'fetch') ? 'Checking…' : 'Check' }}</button>
                       </span>
-                      <span class="tip" data-tip="Download new work onto this Mac.">
+                      <span class="tip" [attr.data-tip]="'Download new work onto this ' + platformName + '.'">
                         <button type="button" class="bring" (click)="runAction(repo, 'pull')" [disabled]="!!busy">{{ actionBusy(repo, 'pull') ? 'Bringing in…' : 'Bring in' }}</button>
                       </span>
                       <span class="tip" data-tip="Upload your saved work to the remote.">
@@ -244,7 +245,7 @@
                         <strong>{{ repo.name }}</strong>
                         <span class="branch">{{ repo.branch ?? 'detached HEAD' }}</span>
                       </div>
-                      <p>{{ repo.path }}</p>
+                      <p>{{ repo.path | displayPath }}</p>
                     </div>
                     <div class="repo-actions" (click)="$event.stopPropagation()">
                       <span class="tip" data-tip="Put this folder back on the home list.">
@@ -271,7 +272,7 @@
                 <strong>{{ repo.name }}</strong>
                 <span class="branch">{{ repo.branch ?? 'detached HEAD' }}</span>
               </div>
-              <p>{{ repo.path }}</p>
+              <p>{{ repo.path | displayPath }}</p>
             </div>
             <div class="repo-state" [class.dirty]="!repo.clean">
               <span class="state-dot"></span>{{ repo.clean ? 'All saved' : repo.changed_files + ' to send' }}
@@ -280,7 +281,7 @@
               <span class="tip" data-tip="Look for new work. Your files stay as they are.">
                 <button type="button" (click)="runAction(repo, 'fetch')" [disabled]="!!busy">{{ actionBusy(repo, 'fetch') ? 'Checking…' : 'Check' }}</button>
               </span>
-              <span class="tip" data-tip="Download new work onto this Mac.">
+              <span class="tip" [attr.data-tip]="'Download new work onto this ' + platformName + '.'">
                 <button type="button" class="bring" (click)="runAction(repo, 'pull')" [disabled]="!!busy">{{ actionBusy(repo, 'pull') ? 'Bringing in…' : 'Bring in' }}</button>
               </span>
               <span class="tip" data-tip="Upload your saved work to the remote.">
@@ -340,7 +341,7 @@
                       <label>Atlassian email<input #email type="email" required [readOnly]="busy === 'login'"></label>
                       <label>API token<input #token type="password" required autocomplete="off" [readOnly]="busy === 'login'"></label>
                       @if (connectionError) { <p role="alert">{{ connectionError }}</p> }
-                      <p>On Mac, Gitroom saves your token in Keychain.</p>
+                      <p>Gitroom uses secure platform storage where available; otherwise the token lasts only for this session.</p>
                       <button class="primary" type="submit" [disabled]="!!busy">{{ busy === 'login' ? 'Connecting…' : 'Connect Bitbucket' }}</button>
                     </form>
                   }
@@ -407,7 +408,7 @@
                   @if (!roots.length) { <p>No folders yet.</p> }
                   @else {
                     <ul>
-                      @for (root of roots; track root) { <li>{{ root }}</li> }
+                      @for (root of roots; track root) { <li>{{ root | displayPath }}</li> }
                     </ul>
                   }
                 </div>
@@ -422,7 +423,7 @@
                 <div class="settings-block">
                   <span class="settings-label">The buttons</span>
                   <p><strong>Check</strong> looks for new work. Your files stay as they are.</p>
-                  <p><strong>Bring in</strong> downloads new work onto this Mac.</p>
+                  <p><strong>Bring in</strong> downloads new work onto this {{ platformName }}.</p>
                   <p><strong>Send</strong> uploads your saved work to the repository’s remote.</p>
                   <p><strong>Copy here</strong> puts a remote repo into the folder you picked.</p>
                   <p><strong>Make it</strong> creates a repo on the selected provider.</p>
@@ -432,7 +433,7 @@
                 <div class="settings-block">
                   <span class="settings-label">For an AI</span>
                   <p>Gitroom ships a small server in <code>mcp/server.mjs</code>. It speaks the Model Context Protocol over standard input and output, so Claude Desktop, VS Code, or any other MCP client can run it. It is not tied to one editor.</p>
-                  <p>Start Gitroom with <code>./scripts/dev.sh</code>, then give your client this configuration. Replace the path with the full path to <code>mcp/server.mjs</code> on this Mac.</p>
+                  <p>Start Gitroom with <code>./scripts/dev.sh</code>, then give your client this configuration. Replace the path with the full path to <code>mcp/server.mjs</code> on this computer.</p>
                   <pre>&#123;
   "mcpServers": &#123;
     "gitroom": &#123;
@@ -449,7 +450,7 @@
                 <div class="settings-block">
                   <span class="settings-label">About</span>
                   <strong>Gitroom</strong>
-                  <p>From <a href="https://www.northeasternsoftware.com" target="_blank" rel="noreferrer">Northeastern Software Services LLC</a>. It uses Git on this Mac, GitHub CLI for GitHub, and the Bitbucket Cloud API.</p>
+                  <p>From <a href="https://www.northeasternsoftware.com" target="_blank" rel="noreferrer">Northeastern Software Services LLC</a>. It uses Git on this computer, GitHub CLI for GitHub, and the Bitbucket Cloud API.</p>
                   <p><a href="https://buymeacoffee.com/carlosx" target="_blank" rel="noreferrer">Buy me a coffee</a></p>
                 </div>
               }

@@ -16,7 +16,7 @@ Gitroom is a local-first Git repository manager for GitHub and Bitbucket Cloud. 
 - Lists and clones GitHub repos and Bitbucket workspace repos. You can also copy a Bitbucket repo by SSH or HTTPS URL without connecting the API.
 - Creates private or public repositories (also internal on GitHub), optionally with an initial push from a local Git repository.
 
-The API binds to `127.0.0.1` by default and rejects paths outside `GIT_MANAGER_ROOTS`. This is intended for a single-user Mac, not a network-facing deployment.
+The API binds to `127.0.0.1` by default and rejects paths outside `GIT_MANAGER_ROOTS`. This is intended for a single-user desktop app, not a network-facing deployment.
 
 ## Screenshots
 
@@ -38,14 +38,14 @@ The API binds to `127.0.0.1` by default and rejects paths outside `GIT_MANAGER_R
 
 ## Requirements
 
-- Rust toolchain (`cargo`, Rust 1.80+ recommended)
+- Rust toolchain (`cargo`, Rust 1.94+ recommended)
 - Node.js 20.19+ or 22.12+
 - Git
 - For GitHub only: install GitHub CLI (`gh`) and run `gh auth login` or sign in from Settings.
 
 ### Bitbucket Cloud
 
-1. In **Settings → Bitbucket**, enter your Atlassian email and a [scoped Bitbucket API token](https://support.atlassian.com/bitbucket-cloud/docs/create-an-api-token/). Grant `read:workspace:bitbucket` and `read:repository:bitbucket`. Add `admin:repository:bitbucket` to create repositories. Gitroom saves this account in macOS Keychain (memory only on other platforms). Signing out removes it from Gitroom, not from Atlassian.
+1. In **Settings → Bitbucket**, enter your Atlassian email and a [scoped Bitbucket API token](https://support.atlassian.com/bitbucket-cloud/docs/create-an-api-token/). Grant `read:workspace:bitbucket` and `read:repository:bitbucket`. Add `admin:repository:bitbucket` to create repos. Gitroom uses secure platform storage where available; otherwise the token lasts only for the helper session. Signing out removes it from Gitroom, not from Atlassian.
 2. Choose **Bitbucket** and a workspace in the sidebar. **Copy here** and **Send** use Git, not the sidebar token. Configure a Bitbucket SSH key (default) or choose HTTPS and [configure Git credentials](https://support.atlassian.com/bitbucket-cloud/docs/using-api-tokens/). Do not put tokens in clone URLs. Switching providers does not change existing remotes.
 3. To publish, enter a repo slug in the selected workspace. **Extra choices** lets you choose visibility, a project key (otherwise Bitbucket uses the oldest project), and a local Git folder without `origin`. Uncheck **Push current branch** to add the remote without pushing.
 
@@ -61,7 +61,7 @@ From the repo root:
 
 That starts the Rust helper and the page together. Open the URL it prints (http://127.0.0.1:4200, or 4317 if 4200 is busy). Press Ctrl+C in that terminal to stop both. Quit the desktop app before running the development server; each starts its own helper on `127.0.0.1:8787`.
 
-If `GIT_MANAGER_ROOTS` is unset, Gitroom looks in `Developer`, `Projects`, `repos`, `src`, `code`, and `Documents` under your home folder. Locked macOS folders such as Trash are skipped. Set `GIT_MANAGER_BIND` to change the listen address.
+If `GIT_MANAGER_ROOTS` is unset, Gitroom looks in `Developer`, `Projects`, `repos`, `src`, `code`, and `Documents` under your home folder. Locked system folders such as Trash are skipped. Set `GIT_MANAGER_BIND` to change the listen address.
 
 Gitroom includes a Model Context Protocol server at `mcp/server.mjs`. It speaks MCP over standard input and output, so any client can run it. See `mcp/README.md`. Settings in the app has the same steps.
 
@@ -76,7 +76,7 @@ When `GIT_MANAGER_WEB_DIST` points at an Angular build, Rust serves the UI and A
 
 ## Desktop build with Tauri
 
-The repository includes a Tauri 2 macOS shell in [`desktop/`](desktop/). It packages the Angular build and launches the Rust API as a local sidecar:
+The repository includes a Tauri 2 desktop shell in [`desktop/`](desktop/). It packages the Angular build and launches the Rust API as a local sidecar:
 
 ```bash
 cd desktop
@@ -87,6 +87,18 @@ npm run release    # universal DMG, Developer ID signed and notarized
 ```
 
 Gitroom ships outside the Mac App Store. See [`desktop/README.md`](desktop/README.md#release-for-direct-download) for the one-time signing and notarization setup.
+
+### Windows installer
+
+On Windows, install Rust, Node.js, Git, and the WebView2 runtime. From `desktop/`, run:
+
+```powershell
+npm install
+npm run build:windows
+```
+
+This creates a per-user NSIS installer (`.exe`) and an MSI installer under `desktop/src-tauri/target/<target-triple>/release/bundle/`.
+Use `npm run build:windows:nsis` or `npm run build:windows:msi` to produce only one format.
 
 ## API shape
 

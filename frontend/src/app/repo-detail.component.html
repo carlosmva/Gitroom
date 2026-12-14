@@ -9,7 +9,7 @@
     <div class="sync-state">
       @if (set.upstream) {
         <span class="tip" data-tip="Local commits not in the upstream branch."><span class="sync-count" [class.live]="set.ahead > 0">↑ {{ set.ahead }}</span></span>
-        <span class="tip" data-tip="Upstream commits not on this Mac."><span class="sync-count" [class.live]="set.behind > 0">↓ {{ set.behind }}</span></span>
+        <span class="tip" data-tip="Upstream commits not in this checkout."><span class="sync-count" [class.live]="set.behind > 0">↓ {{ set.behind }}</span></span>
         <span class="sync-upstream">{{ set.upstream }}</span>
       } @else if (set.branch) {
         <span class="sync-upstream">No upstream yet</span>

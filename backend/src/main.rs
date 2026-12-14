@@ -15,7 +15,7 @@ use std::{
     process::Stdio,
     sync::{Arc, Mutex},
 };
-use tokio::process::Command;
+use tokio::{process::Command, task::JoinSet, time::{timeout, Duration}};
 use tower_http::{cors::{AllowOrigin, CorsLayer}, services::ServeDir};
 
 #[derive(Clone)]
@@ -62,6 +62,7 @@ impl IntoResponse for ApiError {
 #[derive(Debug, Serialize)]
 struct ConfigResponse {
     roots: Vec<String>,
+    platform: &'static str,
 }
 
 #[derive(Debug, Serialize)]
@@ -302,13 +303,14 @@ async fn config(State(state): State<AppState>) -> Json<ConfigResponse> {
     let roots = root_snapshot(&state.roots);
     Json(ConfigResponse {
         roots: roots.iter().map(|root| root.display().to_string()).collect(),
+        platform: env::consts::OS,
     })
 }
 
 /// Bumped whenever an endpoint the UI depends on is added or changes shape. The UI compares it with
 /// the version it was built for, so a stale helper left running on the port is reported instead of
 /// failing request by request.
-const API_VERSION: u32 = 3;
+const API_VERSION: u32 = 4;
 
 async fn health() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "ok": true, "service": "git-repo-manager", "api": API_VERSION }))
@@ -1479,11 +1481,10 @@ async fn scan_repositories(
     }
 
     let mut pending = vec![(directory.to_path_buf(), depth)];
+    let mut paths = Vec::new();
     while let Some((current, remaining_depth)) = pending.pop() {
         if current.join(".git").exists() {
-            if let Ok(summary) = repo_summary(&current).await {
-                repositories.push(summary);
-            }
+            paths.push(current);
             continue;
         }
         if remaining_depth == 0 {
@@ -1508,6 +1509,25 @@ async fn scan_repositories(
             }
             pending.push((entry.path(), remaining_depth - 1));
         }
+    }
+
+    let mut tasks = JoinSet::new();
+    for path in paths {
+        tasks.spawn(async move {
+            timeout(Duration::from_secs(10), repo_summary(&path)).await
+        });
+    }
+    let mut first_error = None;
+    while let Some(result) = tasks.join_next().await {
+        match result {
+            Ok(Ok(Ok(summary))) => repositories.push(summary),
+            Ok(Ok(Err(error))) => { first_error.get_or_insert(error); }
+            Ok(Err(_)) => { first_error.get_or_insert_with(|| ApiError::upstream("Git status timed out while scanning the selected folder.")); }
+            Err(error) => return Err(ApiError::internal(format!("Repository scan interrupted: {error}"))),
+        }
+    }
+    if repositories.is_empty() {
+        if let Some(error) = first_error { return Err(error); }
     }
     Ok(())
 }
@@ -1586,7 +1606,7 @@ fn open_chosen_folder(requested: Option<&str>, roots: &Mutex<Vec<PathBuf>>) -> R
 fn existing_directory(value: &str) -> Result<PathBuf, ApiError> {
     let path = PathBuf::from(value);
     if !path.is_absolute() {
-        return Err(ApiError::bad_request("Type the full folder path, starting with /"));
+        return Err(ApiError::bad_request("Type the full folder path"));
     }
     let canonical = path.canonicalize().map_err(|_| ApiError::not_found(format!("That folder does not exist: {value}")))?;
     if !canonical.is_dir() {
@@ -1645,8 +1665,8 @@ fn configured_roots() -> Vec<PathBuf> {
             return roots;
         }
     }
-    let Some(home) = env::var_os("HOME").map(PathBuf::from) else {
-        return vec![PathBuf::from("/")];
+    let Some(home) = env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")).map(PathBuf::from) else {
+        return Vec::new();
     };
     let preferred = ["Developer", "Projects", "repos", "src", "code", "Documents"];
     let roots: Vec<_> = preferred.iter().map(|name| home.join(name)).filter(|path| path.is_dir()).filter_map(|path| path.canonicalize().ok()).collect();
@@ -1678,6 +1698,9 @@ async fn run_command(program: &str, args: &[&str], cwd: Option<&Path>) -> Result
 
 async fn run_command_owned(program: &str, args: &[String], cwd: Option<&Path>) -> Result<CommandOutput, ApiError> {
     let mut command = Command::new(program);
+    command.kill_on_drop(true);
+    // The desktop helper's stdin is its lifetime pipe, not input for Git or gh.
+    command.stdin(Stdio::null());
     command.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
@@ -1701,6 +1724,7 @@ async fn run_git_bytes(path: &Path, args: &[&str]) -> Result<(bool, Vec<u8>, Str
     let output = Command::new("git")
         .args(args)
         .current_dir(path)
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()

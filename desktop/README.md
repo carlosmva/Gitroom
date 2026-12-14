@@ -1,6 +1,6 @@
 # Gitroom desktop shell
 
-This is the Tauri 2 macOS frame around the existing Angular UI and Rust repository service.
+This is the Tauri 2 desktop shell around the existing Angular UI and Rust repository service.
 
 ## Development
 
@@ -22,6 +22,18 @@ npm run build:app
 This produces an unsigned `.app` for your own Mac. `scripts/prepare-sidecar.sh` compiles the Rust backend for the target triple and places it under `src-tauri/binaries/`; pass `--target universal-apple-darwin` to build both Mac architectures and merge them.
 
 The macOS icon source is `src-tauri/icons/icon.svg`; regenerate platform assets with `npx tauri icon src-tauri/icons/icon.svg`.
+
+## Windows installer
+
+On Windows, install Rust, Node.js, Git, and the WebView2 runtime. From this directory:
+
+```powershell
+npm install
+npm run build:windows
+```
+
+The command builds the Windows Rust sidecar and produces both a per-user NSIS installer (`.exe`) and an MSI installer under `src-tauri/target/<target-triple>/release/bundle/`.
+Use `npm run build:windows:nsis` or `npm run build:windows:msi` to build only one format. The default WebView2 bootstrapper downloads WebView2 during installation when it is missing.
 
 ## Release for direct download
 
@@ -49,4 +61,4 @@ The DMG lands in `src-tauri/target/universal-apple-darwin/release/bundle/dmg/`. 
 
 No Apple secret is read from the environment or stored in the repo: the script finds the certificate in your keychain and `notarytool` reads the Keychain profile. `.gitignore` blocks certificates, keys, and provisioning profiles.
 
-The app is not sandboxed (`Entitlements.plist` is empty), which is why it ships outside the App Store: the backend runs your installed Git and reads the folders you point it at. GitHub uses the optional `gh` CLI’s existing session. Bitbucket Cloud stores its API token in macOS Keychain. Git transfers use your configured SSH key or HTTPS credential helper.
+The app is not sandboxed (`Entitlements.plist` is empty), which is why it ships outside the Mac App Store: the backend runs your installed Git and reads the folders you point it at. GitHub uses the optional `gh` CLI’s existing session. Bitbucket Cloud uses secure platform storage where available; otherwise the token lasts only for the helper session. Git transfers use your configured SSH key or HTTPS credential helper.

@@ -15,22 +15,45 @@ impl Backend {
     }
 }
 
+fn backend_path() -> String {
+    let path = std::env::var("PATH").unwrap_or_default();
+    #[cfg(target_os = "macos")]
+    {
+        return format!("/opt/homebrew/bin:/usr/local/bin:{path}");
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut entries = Vec::new();
+        for variable in ["ProgramFiles", "ProgramFiles(x86)", "LocalAppData"] {
+            if let Some(root) = std::env::var_os(variable) {
+                for suffix in ["Git\\cmd", "Git\\bin", "GitHub CLI"] {
+                    let candidate = std::path::PathBuf::from(&root).join(suffix);
+                    if candidate.is_dir() {
+                        entries.push(candidate.display().to_string());
+                    }
+                }
+            }
+        }
+        if !entries.is_empty() {
+            entries.push(path.clone());
+            return entries.join(";");
+        }
+    }
+    path
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .invoke_handler(tauri::generate_handler![
             window_minimize,
             window_toggle_maximize,
-            window_close,
-            pick_folder
+            window_close
         ])
         .setup(|app| {
-            // GUI apps launched from Finder get a minimal PATH; Homebrew installs git/gh outside it.
-            let path = format!(
-                "/opt/homebrew/bin:/usr/local/bin:{}",
-                std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_string())
-            );
+            let path = backend_path();
             let sidecar = app
                 .shell()
                 .sidecar("git-repo-manager")?
@@ -94,18 +117,3 @@ fn window_close(window: tauri::WebviewWindow) -> Result<(), String> {
     window.close().map_err(|error| error.to_string())
 }
 
-#[tauri::command]
-fn pick_folder() -> Result<Option<String>, String> {
-    let output = std::process::Command::new("osascript")
-        .args([
-            "-e",
-            "POSIX path of (choose folder with prompt \"Look in this folder\")",
-        ])
-        .output()
-        .map_err(|error| error.to_string())?;
-    if !output.status.success() {
-        return Ok(None);
-    }
-    let path = String::from_utf8_lossy(&output.stdout).trim().trim_end_matches('/').to_string();
-    if path.is_empty() { Ok(None) } else { Ok(Some(path)) }
-}
