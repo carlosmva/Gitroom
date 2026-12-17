@@ -20,17 +20,23 @@ The API binds to `127.0.0.1` by default and rejects paths outside `GIT_MANAGER_R
 
 ## Screenshots
 
+The screenshots show the complete desktop surface, including the monitor bezel, sidebar, title bar, and repository workspace.
+
 **Changes.** Stage files or folders with the checkboxes, read the diff, write the message, then Commit or Commit & send.
 
-![Changes tab: a folder tree of changed files with staging checkboxes, a line diff, and the commit box](docs/screenshots/changes.webp)
+![Changes tab: the complete CRT monitor frame around the repository changes view, file tree, diff area, and commit box](docs/screenshots/changes.webp)
 
 **History.** Each commit's files open as a tree; clicking one shows what that commit changed.
 
-![History tab: branch lanes with merges, tags and remote branches above a commit's files and diff](docs/screenshots/history.webp)
+![History tab: the complete CRT monitor frame around branch lanes, commit details, changed files, and the diff](docs/screenshots/history.webp)
 
-**Previews.** Images and PDFs show the version before and after the change instead of "binary file".
+**Demo video.** A short walkthrough of the complete Gitroom desktop interface.
 
-![A changed logo shown side by side: 64 × 64 before, 256 × 256 after](docs/screenshots/preview.webp)
+<video src="docs/video/gitroom-demo.mp4" controls width="100%">
+  <a href="docs/video/gitroom-demo.mp4">Download the Gitroom demo video.</a>
+</video>
+
+[Download the Gitroom demo video](docs/video/gitroom-demo.mp4).
 
 ## Requirements
 
