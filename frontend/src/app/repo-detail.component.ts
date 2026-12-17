@@ -1,4 +1,4 @@
-import { Component, ElementRef, EventEmitter, HostListener, Input, OnChanges, OnDestroy, Output, SimpleChanges, inject } from '@angular/core';
+import { Component, EventEmitter, HostListener, Input, OnChanges, OnDestroy, Output, SimpleChanges, inject } from '@angular/core';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { FormsModule } from '@angular/forms';
 import { errorMessage } from './errors';
@@ -52,6 +52,8 @@ interface CommitContextMenu {
   x: number;
   y: number;
   row: LaidCommit;
+  /** New value on every open so the menu node is recreated and its entry animation restarts. */
+  nonce: number;
 }
 
 /** Header lines every diff has; the file path is already in the pane header. */
@@ -77,7 +79,6 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
   private readonly repositories = inject(RepositoryService);
   private readonly toasts = inject(ToastService);
   private readonly sounds = inject(UiSoundsService);
-  private readonly host = inject(ElementRef<HTMLElement>);
 
   @Input({ required: true }) repo!: RepoSummary;
   /** Fresh summary after this panel changed the repo; the parent swaps it into its list. */
@@ -115,6 +116,15 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
   /** True once the user picked a commit; until then the selection follows the newest commit. */
   private commitPinned = false;
   contextMenu: CommitContextMenu | null = null;
+  /** Short-lived cue for tab, branch, and commit transitions. Cleared so a later change can restart it. */
+  motionKind: '' | 'tab' | 'branch' | 'commit' = '';
+  /** Paths that just staged or unstaged, used for a one-shot row flash. */
+  flashPaths = new Set<string>();
+  private motionGeneration = 0;
+  private motionTimer: number | null = null;
+  private stageGeneration = 0;
+  private stageTimer: number | null = null;
+  private menuNonce = 0;
 
   diffTarget: DiffTarget | null = null;
   diff: FileDiff | null = null;
@@ -150,6 +160,7 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
 
   ngOnDestroy(): void {
     this.clearCopiedTimer();
+    this.clearMotionTimers();
     this.storeDraft(this.repo.path);
     this.diffRequest += 1;
   }
@@ -159,6 +170,7 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
   setTab(tab: Tab): void {
     if (tab === this.tab) return;
     this.tab = tab;
+    this.pulse('tab');
     const wantsCommitDiff = tab === 'history';
     if (this.diffTarget && (this.diffTarget.mode === 'commit') !== wantsCommitDiff) this.clearDiff();
     if (wantsCommitDiff && !this.diffTarget) this.openFirstCommitFile();
@@ -173,6 +185,7 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
       const result = await this.repositories.switchBranch(this.repo.path, branch);
       this.emitRepo(result.repo);
       this.toasts.success(`Working branch is ${branch}.`);
+      this.pulse('branch');
       this.selectedCommit = null;
       this.commitPinned = false;
       this.clearDiff();
@@ -259,6 +272,7 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
     if (this.graph?.rows[0]?.hash !== headBefore) {
       this.message = '';
       drafts.delete(this.repo.path);
+      this.pulse('commit');
     }
   }
 
@@ -267,13 +281,28 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
   openCommitMenu(event: MouseEvent, row: LaidCommit): void {
     event.preventDefault();
     event.stopPropagation();
-    const bounds = this.host.nativeElement.getBoundingClientRect();
-    this.contextMenu = {
-      // repo-detail has backdrop-filter, so it is the fixed-position containing block.
-      x: Math.max(8, Math.min(event.clientX - bounds.left, bounds.width - 260)),
-      y: Math.max(8, Math.min(event.clientY - bounds.top, bounds.height - 210)),
-      row,
-    };
+    const pad = 8;
+    const width = 248;
+    const height = 196;
+    const screen = document.querySelector('.crt-screen');
+    const warped = !!screen && getComputedStyle(screen).filter !== 'none';
+    let originX = 0;
+    let originY = 0;
+    let limitW = window.innerWidth;
+    let limitH = window.innerHeight;
+    if (warped && screen) {
+      const box = screen.getBoundingClientRect();
+      const frame = getComputedStyle(screen);
+      originX = box.left + (parseFloat(frame.borderLeftWidth) || 0);
+      originY = box.top + (parseFloat(frame.borderTopWidth) || 0);
+      limitW = screen.clientWidth;
+      limitH = screen.clientHeight;
+    }
+    let x = event.clientX + 2 - originX;
+    let y = event.clientY + 2 - originY;
+    x = Math.max(pad, Math.min(x, limitW - width - pad));
+    y = Math.max(pad, Math.min(y, limitH - height - pad));
+    this.contextMenu = { x, y, row, nonce: ++this.menuNonce };
     void this.selectCommit(row);
   }
 
@@ -564,27 +593,64 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
 
   private async stageFiles(files: ChangedFile[]): Promise<void> {
     if (!files.length) return;
-    await this.runStaging(() => this.repositories.stage(this.repo.path, files.map((file) => file.path)));
+    const paths = files.map((file) => file.path);
+    await this.runStaging(() => this.repositories.stage(this.repo.path, paths), paths);
   }
 
   private async unstageFiles(files: ChangedFile[]): Promise<void> {
     if (!files.length) return;
     // A staged rename is two index entries; restoring only the new path would leave the old one staged as deleted.
     const paths = files.flatMap((file) => (file.staged === 'renamed' && file.old_path ? [file.path, file.old_path] : [file.path]));
-    await this.runStaging(() => this.repositories.unstage(this.repo.path, paths));
+    await this.runStaging(() => this.repositories.unstage(this.repo.path, paths), files.map((file) => file.path));
   }
 
-  private async runStaging(action: () => Promise<{ repo: RepoSummary | null }>): Promise<void> {
+  private async runStaging(action: () => Promise<{ repo: RepoSummary | null }>, paths: string[]): Promise<void> {
+    const generation = ++this.stageGeneration;
     this.busy = 'stage';
     try {
       const result = await action();
       this.emitRepo(result.repo);
+      if (generation === this.stageGeneration) this.flashStage(paths);
     } catch (error: unknown) {
       this.fail(error);
     } finally {
       this.busy = '';
     }
     await this.loadChanges();
+  }
+
+  /** Drops the class for a frame so a repeat of the same cue restarts its animation. */
+  private pulse(kind: 'tab' | 'branch' | 'commit'): void {
+    const generation = ++this.motionGeneration;
+    this.motionKind = '';
+    if (this.motionTimer) window.clearTimeout(this.motionTimer);
+    requestAnimationFrame(() => {
+      if (generation !== this.motionGeneration) return;
+      this.motionKind = kind;
+      this.motionTimer = window.setTimeout(() => {
+        if (generation === this.motionGeneration) this.motionKind = '';
+      }, 420);
+    });
+  }
+
+  private flashStage(paths: string[]): void {
+    const generation = this.stageGeneration;
+    this.flashPaths = new Set();
+    if (this.stageTimer) window.clearTimeout(this.stageTimer);
+    requestAnimationFrame(() => {
+      if (generation !== this.stageGeneration) return;
+      this.flashPaths = new Set(paths);
+      this.stageTimer = window.setTimeout(() => {
+        if (generation === this.stageGeneration) this.flashPaths = new Set();
+      }, 280);
+    });
+  }
+
+  private clearMotionTimers(): void {
+    this.motionGeneration += 1;
+    this.stageGeneration += 1;
+    if (this.motionTimer) window.clearTimeout(this.motionTimer);
+    if (this.stageTimer) window.clearTimeout(this.stageTimer);
   }
 
   /** Keeps a working-tree diff pointed at the right side after staging, or drops it when the file is clean. */

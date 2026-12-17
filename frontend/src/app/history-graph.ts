@@ -3,7 +3,8 @@ import { HistoryCommit } from './repository.service';
 export const ROW_HEIGHT = 34;
 const LANE_PITCH = 14;
 const LANE_START = 12;
-const LANE_COLORS = ['#1696C2', '#F2A93B', '#52B788', '#3A9AB8', '#E06470', '#08749A'];
+/** Shades of the current accent, defined in styles.css; bound as style so var() resolves. */
+const LANE_COLORS = ['var(--lane-0)', 'var(--lane-1)', 'var(--lane-2)', 'var(--lane-3)', 'var(--lane-4)', 'var(--lane-5)'];
 
 export interface LaidCommit extends HistoryCommit {
   column: number;

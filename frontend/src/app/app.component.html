@@ -1,34 +1,32 @@
 <div class="app">
+  <svg class="crt-defs" aria-hidden="true" focusable="false">
+    <filter id="crt-warp" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feImage id="crt-map" result="map" preserveAspectRatio="none"/>
+      <feDisplacementMap id="crt-disp" in="SourceGraphic" in2="map" scale="0" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </svg>
+  <div class="crt-frame">
+  <div class="crt-bezel" aria-hidden="true"></div>
+  <div class="crt-screen">
 
   <header class="chrome" data-tauri-drag-region>
     <span class="drag-handle" data-tauri-drag-region aria-hidden="true"></span>
     <div class="window-controls">
-      <button class="win-btn close" type="button" aria-label="Close" (click)="closeWindow()">
-        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2 2 8"/></svg>
-      </button>
-      <button class="win-btn minimize" type="button" aria-label="Minimize" (click)="minimizeWindow()">
-        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.6 5h6.8"/></svg>
-      </button>
-      <button class="win-btn maximize" type="button" [attr.aria-label]="maximized ? 'Restore' : 'Maximize'" (click)="toggleMaximize()">
-        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2.3 2.3h5.4v5.4H2.3z"/></svg>
-      </button>
+      <button class="win-btn close" type="button" aria-label="Close" (click)="closeWindow()">x</button>
+      <button class="win-btn minimize" type="button" aria-label="Minimize" (click)="minimizeWindow()">_</button>
+      <button class="win-btn maximize" type="button" [attr.aria-label]="maximized ? 'Restore' : 'Maximize'" (click)="toggleMaximize()">{{ maximized ? '=' : '□' }}</button>
     </div>
-    <div class="brand">
-      <img class="mark" src="favicon.svg" alt="">
-      <div>
-        <p class="eyebrow">Northeastern Software</p>
-        <strong>Gitroom</strong>
-      </div>
+    <div class="brand" data-tauri-drag-region>
+      <strong>GITROOM</strong>
+      <span class="brand-mode">TTY:// LOCAL NODE · NORTHEASTERN SOFTWARE</span>
     </div>
     <span class="tip" [attr.data-tip]="railHidden ? 'Show the remote sidebar.' : 'Hide the remote sidebar.'">
-      <button type="button" class="icon-btn" [class.on]="!railHidden" [attr.aria-pressed]="!railHidden" aria-label="Remote sidebar" (click)="toggleRail()">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6.25 2.75v10.5"/></svg>
-      </button>
+      <button type="button" class="icon-btn" [class.on]="!railHidden" [attr.aria-pressed]="!railHidden" aria-label="Remote sidebar" (click)="toggleRail()">Remotes</button>
     </span>
     <div class="chrome-gap" data-tauri-drag-region></div>
     <div class="header-actions">
       <button class="auth-pill" type="button" [class.connected]="auth?.authenticated" (click)="openSettings()">
-        <span class="dot"></span>
+        <span class="glyph" aria-hidden="true">{{ auth?.authenticated ? '■' : '▲' }}</span>
         <span>{{ auth?.authenticated ? (providerName + ' · ' + auth?.account) : 'Sign in to ' + providerName }}</span>
       </button>
       <span class="tip" data-tip="Refresh local and remote repositories.">
@@ -133,18 +131,12 @@
         }
       </section>
       <div class="rail-foot">
-        <button class="settings-toggle" type="button" [class.open]="settingsOpen" [attr.aria-expanded]="settingsOpen" aria-controls="settings-dialog" (click)="openSettings()">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="12" cy="12" r="3"/>
-            <path d="M12 3.2v2.3M12 18.5v2.3M3.2 12h2.3M18.5 12h2.3M5.8 5.8l1.6 1.6M16.6 16.6l1.6 1.6M18.2 5.8l-1.6 1.6M7.4 16.6 5.8 18.2"/>
-          </svg>
-          Settings
-        </button>
+        <button class="settings-toggle" type="button" [class.open]="settingsOpen" [attr.aria-expanded]="settingsOpen" aria-controls="settings-dialog" (click)="openSettings()">Settings</button>
       </div>
     </aside>
 
     <div class="main">
-      <section class="mast" [hidden]="!!openRepo">
+      <section class="mast" [class.motion-in]="refreshPulse" [hidden]="!!openRepo">
         <div class="mast-copy">
           <p class="eyebrow">On this {{ platformName }} and on {{ providerName }}</p>
           <h1>Your repos.</h1>
@@ -182,7 +174,7 @@
             </div>
             @if (loading) { <p class="empty">Looking for repos…</p> }
             @else if (localError) { <p class="empty" role="alert">{{ localError }}</p> }
-            @else if (!selectedRoot) { <p class="empty">Type a folder path above, then press Look.</p> }
+            @else if (!selectedRoot) { <p class="empty">Type a folder path above, then click Look.</p> }
             @else if (!localRepos.length) { <p class="empty">No repos in this folder.</p> }
             @else if (!visibleLocalRepos.length) { <p class="empty">No folders match that search.</p> }
             @else {
@@ -198,7 +190,7 @@
                       <p>{{ repo.path | displayPath }}</p>
                     </div>
                     <div class="repo-state" [class.dirty]="!repo.clean">
-                      <span class="state-dot"></span>{{ repo.clean ? 'All saved' : repo.changed_files + ' to send' }}
+                      <span class="glyph" aria-hidden="true">{{ repo.clean ? '■' : '▲' }}</span>{{ repo.clean ? 'All saved' : repo.changed_files + ' to send' }}
                     </div>
                     <div class="repo-actions" (click)="$event.stopPropagation()">
                       <span class="tip" data-tip="Look for new work. Your files stay as they are.">
@@ -259,11 +251,8 @@
 
       @if (openRepo; as repo) {
         <section class="repo-view" [attr.aria-label]="repo.name">
-          <header class="repo-view-head">
-            <button type="button" class="ghost back-btn" (click)="closeRepo()">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg>
-              All repos
-            </button>
+          <header class="repo-view-head" [class.motion-in]="refreshPulse">
+            <button type="button" class="ghost back-btn" (click)="closeRepo()">&lt;- All repos</button>
             <div class="repo-view-title">
               <div class="repo-title">
                 <span class="repo-icon" aria-hidden="true"></span>
@@ -273,7 +262,7 @@
               <p>{{ repo.path | displayPath }}</p>
             </div>
             <div class="repo-state" [class.dirty]="!repo.clean">
-              <span class="state-dot"></span>{{ repo.clean ? 'All saved' : repo.changed_files + ' to send' }}
+              <span class="glyph" aria-hidden="true">{{ repo.clean ? '■' : '▲' }}</span>{{ repo.clean ? 'All saved' : repo.changed_files + ' to send' }}
             </div>
             <div class="repo-actions">
               <span class="tip" data-tip="Look for new work. Your files stay as they are.">
@@ -308,6 +297,7 @@
             <button type="button" [class.on]="settingsSection === 'github'" [disabled]="!!busy" (click)="selectProvider('github')">GitHub</button>
             <button type="button" [class.on]="settingsSection === 'bitbucket'" [disabled]="!!busy" (click)="selectProvider('bitbucket')">Bitbucket</button>
             <button type="button" [class.on]="settingsSection === 'workspaces'" (click)="settingsSection = 'workspaces'">Workspaces</button>
+            <button type="button" [class.on]="settingsSection === 'appearance'" (click)="settingsSection = 'appearance'">Appearance</button>
             <button type="button" [class.on]="settingsSection === 'sound'" (click)="settingsSection = 'sound'">Sound</button>
             <button type="button" [class.on]="settingsSection === 'start'" (click)="settingsSection = 'start'">How to start</button>
             <button type="button" [class.on]="settingsSection === 'buttons'" (click)="settingsSection = 'buttons'">The buttons</button>
@@ -364,6 +354,21 @@
                   }
                 </div>
               }
+              @case ('appearance') {
+                <div class="settings-block">
+                  <span class="settings-label">Appearance</span>
+                  <p>Pick the phosphor color for the whole screen. Errors and deleted lines keep their alert tone.</p>
+                  <div class="choices" role="radiogroup" aria-label="Accent color">
+                    @for (option of accents; track option.id) {
+                      <label class="choice" [class.on]="accent === option.id">
+                        <input type="radio" name="accent" [value]="option.id" [checked]="accent === option.id" (change)="pickAccent(option.id)">
+                        <strong><span class="swatch" [attr.data-accent]="option.id" aria-hidden="true">████</span>{{ option.label }}</strong>
+                        <span>{{ option.note }}</span>
+                      </label>
+                    }
+                  </div>
+                </div>
+              }
               @case ('sound') {
                 <div class="settings-block">
                   <span class="settings-label">Sound</span>
@@ -371,9 +376,9 @@
                     <input type="checkbox" [checked]="soundsOn" (change)="soundsOn = $any($event.target).checked">
                     Play interface sounds
                   </label>
-                  <div class="sound-themes" role="radiogroup" aria-label="Sound set">
+                  <div class="choices" role="radiogroup" aria-label="Sound set">
                     @for (theme of soundThemes; track theme.id) {
-                      <label class="sound-theme" [class.on]="soundTheme === theme.id" [class.off]="!soundsOn">
+                      <label class="choice" [class.on]="soundTheme === theme.id" [class.off]="!soundsOn">
                         <input type="radio" name="soundTheme" [value]="theme.id" [checked]="soundTheme === theme.id" [disabled]="!soundsOn" (change)="pickSoundTheme(theme.id)">
                         <strong>{{ theme.label }}</strong>
                         <span>{{ theme.note }}</span>
@@ -440,7 +445,6 @@
               @case ('about') {
                 <div class="settings-block">
                   <span class="settings-label">About</span>
-                  <strong>Gitroom</strong>
                   <p>From <a href="https://www.northeasternsoftware.com" target="_blank" rel="noreferrer">Northeastern Software Services LLC</a>. It uses Git on this computer, GitHub CLI for GitHub, and the Bitbucket Cloud API.</p>
                   <p><a href="https://buymeacoffee.com/carlosx" target="_blank" rel="noreferrer">Buy me a coffee</a></p>
                 </div>
@@ -455,10 +459,13 @@
       </section>
     </div>
   }
+  <div class="crt-glass" aria-hidden="true"></div>
   <div class="crt-base" aria-hidden="true">
     <span class="crt-base-label">GITROOM // CRT-90</span>
     <span class="crt-base-center">POWER / SIGNAL / READY</span>
     <span class="crt-base-controls"><i></i><i></i><i></i></span>
+  </div>
+  </div>
   </div>
   <grm-toast-stack />
   <grm-tooltip-layer />

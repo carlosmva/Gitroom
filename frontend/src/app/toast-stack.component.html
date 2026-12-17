@@ -18,15 +18,13 @@
     @for (toast of list; track toast.id) {
       @let open = list.length === 1 || toasts.expandedId() === toast.id;
       <article class="toast" [class.error]="toast.kind === 'error'" [class.open]="open" [attr.role]="toast.kind === 'error' ? 'alert' : 'status'">
-        <span class="toast-icon" aria-hidden="true">{{ toast.kind === 'error' ? '!' : '✓' }}</span>
+        <span class="toast-icon" aria-hidden="true">{{ toast.kind === 'error' ? 'ERR' : 'OK' }}</span>
         @if (list.length > 1) {
           <button type="button" class="toast-message" [attr.aria-expanded]="open" (click)="toasts.expand(toast.id)">{{ toast.message }}</button>
         } @else {
           <p class="toast-message">{{ toast.message }}</p>
         }
-        <button type="button" class="toast-close" aria-label="Dismiss" (click)="toasts.dismiss(toast.id)">
-          <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2 2 8"/></svg>
-        </button>
+        <button type="button" class="toast-close" aria-label="Dismiss" (click)="toasts.dismiss(toast.id)">x</button>
         <span class="toast-progress" [style.animation-duration.ms]="toast.duration" aria-hidden="true"></span>
       </article>
     }

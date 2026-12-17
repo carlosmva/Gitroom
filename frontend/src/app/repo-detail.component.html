@@ -1,13 +1,11 @@
 <div class="detail-head">
   <div class="detail-tabs" role="tablist" aria-label="Repo views">
-    <button type="button" role="tab" [class.on]="tab === 'changes'" [attr.aria-selected]="tab === 'changes'" (click)="setTab('changes')">
-      Changes <span class="tab-count">{{ changes ? changes.files.length : repo.changed_files }}</span>
-    </button>
+    <button type="button" role="tab" [class.on]="tab === 'changes'" [attr.aria-selected]="tab === 'changes'" (click)="setTab('changes')">Changes <span class="tab-count">{{ changes ? changes.files.length : repo.changed_files }}</span></button>
     <button type="button" role="tab" [class.on]="tab === 'history'" [attr.aria-selected]="tab === 'history'" (click)="setTab('history')">History</button>
   </div>
   @if (changes; as set) {
     <div class="sync-state">
-      @if (set.upstream) {
+        @if (set.upstream) {
         <span class="tip" data-tip="Local commits not in the upstream branch."><span class="sync-count" [class.live]="set.ahead > 0">↑ {{ set.ahead }}</span></span>
         <span class="tip" data-tip="Upstream commits not in this checkout."><span class="sync-count" [class.live]="set.behind > 0">↓ {{ set.behind }}</span></span>
         <span class="sync-upstream">{{ set.upstream }}</span>
@@ -16,7 +14,7 @@
       }
     </div>
   }
-  <label class="branch-pick">Branch
+  <label class="branch-pick" [class.branch-flash]="motionKind === 'branch'">Branch
     <select [ngModel]="workingBranch" (ngModelChange)="changeBranch($event)" [disabled]="busy === 'branch' || !branches.length">
       @for (branch of branches; track branch) { <option [value]="branch">{{ branch }}</option> }
     </select>
@@ -24,14 +22,14 @@
 </div>
 
 @if (tab === 'history') {
-  <section class="graph-pane">
+  <section class="graph-pane" [class.motion-tab]="motionKind === 'tab'">
     @if (historyLoading) { <p class="detail-empty">Reading history…</p> }
     @else if (graph && graph.rows.length) {
       <div class="graph" [style.height.px]="graph.height">
         <svg class="graph-svg" [attr.width]="graph.width" [attr.height]="graph.height" aria-hidden="true">
-          @for (edge of graph.edges; track $index) { <path [attr.d]="edge.d" [attr.stroke]="edge.color" /> }
+          @for (edge of graph.edges; track $index) { <path [attr.d]="edge.d" [style.stroke]="edge.color" /> }
           @for (row of graph.rows; track row.hash) {
-            <circle [attr.cx]="laneX(row.column)" [attr.cy]="rowY(row.index)" [attr.r]="row.merge ? 3.5 : 4.5" [attr.fill]="row.merge ? '#071419' : row.color" [attr.stroke]="row.color" stroke-width="2" />
+            <circle [attr.cx]="laneX(row.column)" [attr.cy]="rowY(row.index)" [attr.r]="row.merge ? 3.5 : 4.5" [style.fill]="row.merge ? 'var(--screen)' : row.color" [style.stroke]="row.color" stroke-width="2" />
           }
         </svg>
         @for (row of graph.rows; track row.hash) {
@@ -40,7 +38,7 @@
             <span class="graph-subject" [title]="row.subject">{{ row.subject }}</span>
             <span class="graph-refs">
               @for (ref of row.refs; track ref) {
-                <span class="graph-ref" [class.current]="ref === workingBranch" [class.remote]="ref.startsWith('origin/')" [title]="ref">{{ ref }}</span>
+                <span class="graph-ref" [class.current]="ref === workingBranch" [class.remote]="ref.startsWith('origin/')" [title]="ref"><span class="ref-label">{{ ref }}</span></span>
               }
             </span>
             <span class="graph-author" [title]="row.author">{{ row.author }}</span>
@@ -49,7 +47,7 @@
         }
       </div>
     } @else { <p class="detail-empty">This branch has no commits yet.</p> }
-    @if (contextMenu; as menu) {
+    @for (menu of contextMenu ? [contextMenu] : []; track menu.nonce) {
       <div class="commit-menu" role="menu" [style.left.px]="menu.x" [style.top.px]="menu.y" (click)="$event.stopPropagation()">
         <div class="commit-menu-title">{{ menu.row.short }} · {{ menu.row.subject }}</div>
         <button type="button" role="menuitem" (click)="historyAction('create-branch')" [disabled]="!!busy">Create branch here…</button>
@@ -61,7 +59,7 @@
   </section>
 }
 
-<div class="detail-body">
+<div class="detail-body" [class.motion-tab]="motionKind === 'tab'">
   <section class="side-pane">
     @if (tab === 'changes') {
       @if (changesLoading) { <p class="detail-empty">Reading changes…</p> }
@@ -77,6 +75,9 @@
             @let state = stageState(node.path);
             <div class="tree-row" role="treeitem" tabindex="0"
               [class.dir]="node.dir"
+              [class.staged-row]="!node.dir && state === 'all'"
+              [class.partial-row]="!node.dir && state === 'some'"
+              [class.stage-flash]="flashPaths.has(node.path)"
               [class.on]="!node.dir && diffTarget?.mode !== 'commit' && diffTarget?.file === node.path"
               [attr.aria-expanded]="node.dir ? !isCollapsed('changes', node.path) : null"
               [style.--depth]="row.depth"
@@ -102,7 +103,7 @@
         </div>
         @if (changes?.truncated) { <p class="detail-note">Showing the first 5000 changes.</p> }
       }
-      <form class="commit-box" (ngSubmit)="commit(false)">
+      <form class="commit-box" [class.commit-flash]="motionKind === 'commit'" (ngSubmit)="commit(false)">
         <textarea name="message" rows="3" [(ngModel)]="message" [disabled]="busy === 'commit'" placeholder="Summary of what changed&#10;&#10;More detail (optional)" aria-label="Commit message" (keydown)="commitShortcut($event)"></textarea>
         <div class="commit-meta">
           <span [class.over]="subjectLength > subjectLimit">{{ subjectLength }}/{{ subjectLimit }}</span>
@@ -181,7 +182,7 @@
               <button type="button" [class.on]="target.mode === 'staged'" (click)="switchDiffMode('staged')">Staged</button>
             </div>
           } @else {
-            <span class="diff-mode">{{ target.mode === 'commit' ? 'In this commit' : target.mode === 'staged' ? 'Staged' : 'Not staged' }}</span>
+            <span class="diff-mode" [attr.data-mode]="target.mode">{{ target.mode === 'commit' ? 'In this commit' : target.mode === 'staged' ? 'Staged' : 'Not staged' }}</span>
           }
         </div>
       </header>

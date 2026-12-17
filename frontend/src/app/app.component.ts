@@ -11,8 +11,19 @@ import { RepoDetailComponent } from './repo-detail.component';
 import { TooltipLayerComponent } from './tooltip-layer.component';
 import { errorMessage } from './errors';
 import { DisplayPathPipe } from './display-path.pipe';
+import { ACCENTS, Accent, readAccent, saveAccent } from './accent';
 
 const HELPER_MISMATCH = 'The running Gitroom helper does not match this app. Quit all Gitroom copies and restart the updated app or scripts/dev.sh.';
+
+/** A light rim bow. Same curve as Lenses Magnifier, well under the low preset. */
+const EDGE_WARP = 8;
+const EDGE_WARP_MAX_K = 0.0875;
+
+function edgeWarpK(strength: number): number {
+  const s = Math.max(0, Math.min(100, strength));
+  const fraction = s === 0 ? 0 : s <= 50 ? s / 75 : 2 / 3 + (s - 50) / 150;
+  return fraction * EDGE_WARP_MAX_K;
+}
 
 @Component({
   selector: 'grm-root',
@@ -52,7 +63,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   remoteSource = '';
   remotePush = true;
   settingsOpen = false;
-  settingsSection: Provider | 'workspaces' | 'sound' | 'start' | 'buttons' | 'ai' | 'about' = this.provider;
+  settingsSection: Provider | 'workspaces' | 'appearance' | 'sound' | 'start' | 'buttons' | 'ai' | 'about' = this.provider;
   parkingLotOpen = true;
   private parkedPaths = new Set<string>();
   private repoLastUsed = this.loadLastUsed();
@@ -68,16 +79,97 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   /** Scroll position of the repo list, restored when leaving a repo's view. */
   private listScroll = 0;
   railHidden = readRailHidden();
+  /** One-shot edge flash after a user refresh. The first load does not set this. */
+  refreshPulse = false;
+  private refreshGeneration = 0;
+  private refreshTimer: number | null = null;
+  private warpObserver?: ResizeObserver;
+  private warpSize = '';
   async ngOnInit(): Promise<void> {
     this.parkedPaths = this.loadParking();
     await this.refresh();
   }
 
   ngAfterViewInit(): void {
+    this.mountEdgeWarp();
   }
 
   ngOnDestroy(): void {
     this.stopLoginWatch();
+    this.warpObserver?.disconnect();
+    this.refreshGeneration += 1;
+    if (this.refreshTimer) window.clearTimeout(this.refreshTimer);
+  }
+
+  /** Barrel map for the rim only, rebuilt when the glass changes size. */
+  private mountEdgeWarp(): void {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const screen = document.querySelector('.crt-bezel');
+    if (!screen) return;
+    const paint = () => this.paintEdgeWarp(screen);
+    this.warpObserver = new ResizeObserver(paint);
+    this.warpObserver.observe(screen);
+    paint();
+  }
+
+  private paintEdgeWarp(screen: Element): void {
+    const glass = screen as HTMLElement;
+    const w = Math.max(2, Math.round(glass.clientWidth));
+    const h = Math.max(2, Math.round(glass.clientHeight));
+    const dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
+    const size = `${w}x${h}@${dpr}`;
+    if (size === this.warpSize) return;
+    this.warpSize = size;
+    const k = edgeWarpK(EDGE_WARP);
+    const halfX = w / 2;
+    const halfY = h / 2;
+    const reach = k * 2 * Math.max(halfX, halfY);
+    const scale = 2 * reach + 4;
+    // Stay inside the screen padding so panels, type, and rules are never sampled.
+    const band = 18;
+    const solid = 7;
+    const mw = Math.max(2, Math.round(w * dpr));
+    const mh = Math.max(2, Math.round(h * dpr));
+    const canvas = document.createElement('canvas');
+    canvas.width = mw;
+    canvas.height = mh;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const image = ctx.createImageData(mw, mh);
+    const data = image.data;
+    for (let y = 0; y < mh; y++) {
+      const py = (y + 0.5) / dpr;
+      const uy = py - halfY;
+      for (let x = 0; x < mw; x++) {
+        const px = (x + 0.5) / dpr;
+        const ux = px - halfX;
+        const dist = Math.min(px, py, w - px, h - py);
+        let edge = 0;
+        if (dist <= solid) edge = 1;
+        else if (dist < band) {
+          const t = (band - dist) / (band - solid);
+          edge = t * t * (3 - 2 * t);
+        }
+        const r2 = Math.min(2, (ux / halfX) ** 2 + (uy / halfY) ** 2);
+        const dx = ux * k * r2 * edge;
+        const dy = uy * k * r2 * edge;
+        const o = (y * mw + x) * 4;
+        data[o] = Math.round((0.5 + dx / scale) * 255);
+        data[o + 1] = Math.round((0.5 + dy / scale) * 255);
+        data[o + 2] = 128;
+        data[o + 3] = 255;
+      }
+    }
+    ctx.putImageData(image, 0, 0);
+    const map = document.getElementById('crt-map');
+    const disp = document.getElementById('crt-disp');
+    if (!map || !disp) return;
+    map.setAttribute('href', canvas.toDataURL('image/png'));
+    map.setAttribute('x', '0');
+    map.setAttribute('y', '0');
+    map.setAttribute('width', String(w));
+    map.setAttribute('height', String(h));
+    disp.setAttribute('scale', scale.toFixed(2));
   }
 
   @HostListener('document:keydown.escape', ['$event'])
@@ -190,6 +282,15 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     const wasOn = this.sounds.soundsOn;
     this.sounds.soundsOn = value;
     if (value && !wasOn) this.sounds.play('toggle');
+  }
+
+  readonly accents = ACCENTS;
+  accent: Accent = readAccent();
+
+  pickAccent(accent: Accent): void {
+    this.accent = accent;
+    saveAccent(accent);
+    this.sounds.play('select');
   }
 
   readonly soundThemes = SOUND_THEMES;
@@ -323,6 +424,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   }
 
   async refresh(): Promise<void> {
+    const userRefresh = !this.loading || this.localRepos.length > 0;
     this.loading = true;
     this.localError = '';
     try {
@@ -349,7 +451,21 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       this.localError = errorMessage(error);
     } finally {
       this.loading = false;
+      if (userRefresh) this.pulseRefresh();
     }
+  }
+
+  private pulseRefresh(): void {
+    const generation = ++this.refreshGeneration;
+    this.refreshPulse = false;
+    if (this.refreshTimer) window.clearTimeout(this.refreshTimer);
+    requestAnimationFrame(() => {
+      if (generation !== this.refreshGeneration) return;
+      this.refreshPulse = true;
+      this.refreshTimer = window.setTimeout(() => {
+        if (generation === this.refreshGeneration) this.refreshPulse = false;
+      }, 420);
+    });
   }
 
   async changeRoot(): Promise<void> {
