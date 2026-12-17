@@ -630,6 +630,44 @@ input:focus, select:focus, button:focus-visible {
 .graph-ref.current { background: var(--signal); border-color: transparent; color: #0b1f2a; }
 .graph-author { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fog); font-size: 12px; }
 .graph-when { color: var(--fog); font-size: 12px; text-align: right; white-space: nowrap; }
+.commit-menu {
+  position: fixed;
+  z-index: 20;
+  display: grid;
+  min-width: 238px;
+  max-width: 320px;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+}
+
+.commit-menu-title {
+  overflow: hidden;
+  padding: 7px 9px 8px;
+  color: var(--fog);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.commit-menu button {
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--frost);
+  text-align: left;
+  font-size: 12px;
+}
+
+.commit-menu button:hover:not(:disabled),
+.commit-menu button:focus-visible {
+  background: var(--deep-sea);
+  outline: none;
+}
 
 .detail-body {
   flex: 1 1 auto;

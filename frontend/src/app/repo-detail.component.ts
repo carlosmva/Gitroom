@@ -1,4 +1,4 @@
-import { Component, EventEmitter, Input, OnChanges, OnDestroy, Output, SimpleChanges, inject } from '@angular/core';
+import { Component, EventEmitter, HostListener, Input, OnChanges, OnDestroy, Output, SimpleChanges, inject } from '@angular/core';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { FormsModule } from '@angular/forms';
 import { errorMessage } from './errors';
@@ -10,6 +10,7 @@ import {
   CommitFile,
   DiffLine,
   DiffMode,
+  HistoryAction,
   FileDiff,
   FileStatus,
   RepoSummary,
@@ -47,6 +48,12 @@ interface DiffTarget {
   oldPath: string | null;
 }
 
+interface CommitContextMenu {
+  x: number;
+  y: number;
+  row: LaidCommit;
+}
+
 /** Header lines every diff has; the file path is already in the pane header. */
 const HIDDEN_META = /^(diff --git |index |--- |\+\+\+ )/;
 const SUBJECT_LIMIT = 72;
@@ -81,7 +88,7 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
   readonly rowY = rowY;
 
   tab: Tab = 'changes';
-  busy: '' | 'branch' | 'stage' | 'commit' = '';
+  busy: '' | 'branch' | 'stage' | 'commit' | 'history' = '';
   branches: string[] = [];
   workingBranch = '';
 
@@ -106,6 +113,7 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
   private copiedTimer: number | null = null;
   /** True once the user picked a commit; until then the selection follows the newest commit. */
   private commitPinned = false;
+  contextMenu: CommitContextMenu | null = null;
 
   diffTarget: DiffTarget | null = null;
   diff: FileDiff | null = null;
@@ -254,6 +262,58 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
   }
 
   // ── History ──────────────────────────────────────────────────────
+
+  openCommitMenu(event: MouseEvent, row: LaidCommit): void {
+    event.preventDefault();
+    event.stopPropagation();
+    this.contextMenu = {
+      x: Math.max(8, Math.min(event.clientX, window.innerWidth - 260)),
+      y: Math.max(8, Math.min(event.clientY, window.innerHeight - 210)),
+      row,
+    };
+    void this.selectCommit(row);
+  }
+
+  @HostListener('document:click')
+  onDocumentClick(): void {
+    this.closeContextMenu();
+  }
+
+  closeContextMenu(): void {
+    this.contextMenu = null;
+  }
+
+  async historyAction(action: HistoryAction): Promise<void> {
+    const menu = this.contextMenu;
+    if (!menu || this.busy) return;
+    this.closeContextMenu();
+
+    let name: string | undefined;
+    if (action === 'create-branch') {
+      const suggested = `from/${menu.row.short}`;
+      const entered = window.prompt('New branch name', suggested);
+      if (entered === null) return;
+      name = entered.trim();
+      if (!name) return;
+    } else if (action === 'rebase' && !window.confirm(`Rebase ${this.workingBranch || 'the current branch'} onto ${menu.row.short}?`)) {
+      return;
+    }
+
+    this.busy = 'history';
+    try {
+      const result = await this.repositories.historyAction(this.repo.path, menu.row.hash, action, name);
+      this.emitRepo(result.repo);
+      this.toasts.success(result.message);
+      this.sounds.play('success');
+      await this.loadBranches();
+      await this.reload(false);
+    } catch (error: unknown) {
+      this.fail(error);
+      this.sounds.play('error');
+    } finally {
+      this.busy = '';
+    }
+  }
 
   async selectCommit(row: LaidCommit | null, fromUser = true): Promise<void> {
     if (row?.hash === this.selectedCommit?.hash) return;
@@ -432,6 +492,7 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
     this.graph = null;
     this.selectedCommit = null;
     this.commitPinned = false;
+    this.contextMenu = null;
     this.commitTree = [];
     this.commitRows = [];
     this.commitFiles = [];

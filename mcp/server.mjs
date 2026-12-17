@@ -26,7 +26,7 @@ function text(value) {
 
 const server = new McpServer({
   name: 'gitroom',
-  version: '1.0.0',
+  version: '1.1.0',
 });
 
 server.registerTool('list_mac_repos', {

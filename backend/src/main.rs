@@ -171,6 +171,22 @@ struct LocalActionRequest {
 }
 
 #[derive(Debug, Deserialize)]
+struct HistoryActionRequest {
+    path: String,
+    hash: String,
+    action: HistoryAction,
+    name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum HistoryAction {
+    CreateBranch,
+    Rebase,
+    CherryPick,
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum LocalAction {
     Fetch,
@@ -260,6 +276,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/local-repos", get(local_repos))
         .route("/api/local-repos/branches", get(list_branches))
         .route("/api/local-repos/branch", post(switch_branch))
+        .route("/api/local-repos/history-action", post(history_action))
         .route("/api/local-repos/tree", get(work_tree))
         .route("/api/local-repos/history", get(history))
         .route("/api/local-repos/commit", get(commit_files).post(create_commit))
@@ -310,7 +327,7 @@ async fn config(State(state): State<AppState>) -> Json<ConfigResponse> {
 /// Bumped whenever an endpoint the UI depends on is added or changes shape. The UI compares it with
 /// the version it was built for, so a stale helper left running on the port is reported instead of
 /// failing request by request.
-const API_VERSION: u32 = 4;
+const API_VERSION: u32 = 5;
 
 async fn health() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "ok": true, "service": "git-repo-manager", "api": API_VERSION }))
@@ -641,6 +658,50 @@ async fn switch_branch(
         ok: true,
         message: format!("Working branch is {branch}"),
         repo: Some(repo),
+    }))
+}
+
+async fn history_action(
+    State(state): State<AppState>,
+    Json(request): Json<HistoryActionRequest>,
+) -> Result<Json<CommandResponse>, ApiError> {
+    let path = validate_existing_path(&request.path, &root_snapshot(&state.roots))?;
+    let hash = request.hash.trim().to_string();
+    if !valid_commit(&hash) {
+        return Err(ApiError::bad_request("That commit is not in this repo"));
+    }
+
+    let (command, args, message) = match request.action {
+        HistoryAction::CreateBranch => {
+            let name = request.name.as_deref().map(str::trim).unwrap_or("");
+            if !valid_branch_name(name) {
+                return Err(ApiError::bad_request("Choose a valid branch name"));
+            }
+            (
+                "git switch",
+                vec!["switch".to_string(), "-c".to_string(), name.to_string(), hash.clone()],
+                format!("Created and switched to {name}."),
+            )
+        }
+        HistoryAction::Rebase => (
+            "git rebase",
+            vec!["rebase".to_string(), hash.clone()],
+            format!("Rebased onto {}.", hash.chars().take(7).collect::<String>()),
+        ),
+        HistoryAction::CherryPick => (
+            "git cherry-pick",
+            vec!["cherry-pick".to_string(), "--no-edit".to_string(), hash.clone()],
+            format!("Cherry-picked {}.", hash.chars().take(7).collect::<String>()),
+        ),
+    };
+    let output = run_command_owned("git", &args, Some(&path)).await?;
+    if !output.success {
+        return Err(ApiError::upstream(command_error(command, &output)));
+    }
+    Ok(Json(CommandResponse {
+        ok: true,
+        message,
+        repo: Some(repo_summary(&path).await?),
     }))
 }
 

@@ -35,7 +35,7 @@
           }
         </svg>
         @for (row of graph.rows; track row.hash) {
-          <div class="graph-row" role="button" tabindex="0" [class.on]="selectedCommit?.hash === row.hash" [attr.aria-pressed]="selectedCommit?.hash === row.hash" [style.height.px]="rowHeight" [style.paddingLeft.px]="graph.width + 6" (click)="selectCommit(row)" (keydown.enter)="selectCommit(row)">
+          <div class="graph-row" role="button" tabindex="0" [class.on]="selectedCommit?.hash === row.hash" [attr.aria-pressed]="selectedCommit?.hash === row.hash" [style.height.px]="rowHeight" [style.paddingLeft.px]="graph.width + 6" (click)="selectCommit(row)" (contextmenu)="openCommitMenu($event, row)" (keydown.enter)="selectCommit(row)">
             <button type="button" class="hash-chip graph-hash" [class.copied]="copiedHash === row.hash" [attr.aria-label]="'Copy commit ' + row.short" (click)="$event.stopPropagation(); copyHash(row.hash)">{{ row.short }}</button>
             <span class="graph-subject" [title]="row.subject">{{ row.subject }}</span>
             <span class="graph-refs">
@@ -49,6 +49,15 @@
         }
       </div>
     } @else { <p class="detail-empty">This branch has no commits yet.</p> }
+    @if (contextMenu; as menu) {
+      <div class="commit-menu" role="menu" [style.left.px]="menu.x" [style.top.px]="menu.y" (click)="$event.stopPropagation()">
+        <div class="commit-menu-title">{{ menu.row.short }} · {{ menu.row.subject }}</div>
+        <button type="button" role="menuitem" (click)="historyAction('create-branch')" [disabled]="!!busy">Create branch here…</button>
+        <button type="button" role="menuitem" (click)="historyAction('rebase')" [disabled]="!!busy">Rebase current branch here…</button>
+        <button type="button" role="menuitem" (click)="historyAction('cherry-pick')" [disabled]="!!busy">Cherry-pick commit</button>
+        <button type="button" role="menuitem" (click)="copyHash(menu.row.hash); closeContextMenu()">Copy commit hash</button>
+      </div>
+    }
   </section>
 }
 

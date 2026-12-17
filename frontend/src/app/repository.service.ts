@@ -70,6 +70,8 @@ export interface ChangeSet {
 
 export type DiffMode = 'unstaged' | 'staged' | 'commit';
 
+export type HistoryAction = 'create-branch' | 'rebase' | 'cherry-pick';
+
 export interface DiffLine {
   kind: 'meta' | 'hunk' | 'add' | 'del' | 'ctx';
   text: string;
@@ -125,7 +127,7 @@ export class RepositoryService {
   }
 
   /** Version of the backend API; matches `API_VERSION` in backend/src/main.rs. */
-  readonly apiVersion = 4;
+  readonly apiVersion = 5;
 
   getHealth(): Promise<{ ok: boolean; service: string; api?: number }> {
     return firstValueFrom(this.http.get<{ ok: boolean; service: string; api?: number }>(this.endpoint('/api/health')));
@@ -226,6 +228,10 @@ export class RepositoryService {
 
   localAction(path: string, action: 'fetch' | 'pull' | 'push'): Promise<CommandResponse> {
     return firstValueFrom(this.http.post<CommandResponse>(this.endpoint('/api/local-repos/action'), { path, action }));
+  }
+
+  historyAction(path: string, hash: string, action: HistoryAction, name?: string): Promise<CommandResponse> {
+    return firstValueFrom(this.http.post<CommandResponse>(this.endpoint('/api/local-repos/history-action'), { path, hash, action, name }));
   }
 
   createRemote(request: {
