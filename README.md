@@ -30,13 +30,11 @@ The screenshots show the complete desktop surface, including the monitor bezel, 
 
 ![History tab: the complete CRT monitor frame around branch lanes, commit details, changed files, and the diff](docs/screenshots/history.webp)
 
-**Demo video.** A short walkthrough of the complete Gitroom desktop interface.
+**Demo video.** Click the preview to play the complete Gitroom desktop walkthrough.
 
-<video src="docs/video/gitroom-demo.mp4" controls width="100%">
-  <a href="docs/video/gitroom-demo.mp4">Download the Gitroom demo video.</a>
-</video>
+[![Gitroom demo video](docs/video/gitroom-demo.webp)](docs/video/gitroom-demo.mp4)
 
-[Download the Gitroom demo video](docs/video/gitroom-demo.mp4).
+[Play or download the Gitroom demo video](docs/video/gitroom-demo.mp4).
 
 ## Requirements
 
