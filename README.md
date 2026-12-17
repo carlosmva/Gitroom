@@ -6,7 +6,7 @@ Gitroom is a local-first Git repository manager for GitHub and Bitbucket Cloud. 
 
 [Watch the full demo in 1920 × 1200 (MP4, 1 min 32 s).](docs/video/gitroom-demo.mp4) It is recorded against throwaway repos by [`scripts/demo-video`](scripts/demo-video/record.mjs), so it can be re-recorded after the interface changes.
 
-![Gitroom's home screen: local repos with their branch and save state, the GitHub sidebar on the left](docs/screenshots/home.webp)
+![Gitroom's home screen: local repos with their branch, save state, and Check, Bring in, Send, and Park commands](docs/screenshots/home.webp)
 
 ## What it manages
 
@@ -27,15 +27,15 @@ The API binds to `127.0.0.1` by default and rejects paths outside `GIT_MANAGER_R
 
 ## Screenshots
 
-The screenshots show the complete desktop surface, including the monitor bezel, sidebar, title bar, and repository workspace.
+The screenshots show the complete desktop surface, including the monitor bezel, title bar, and repository workspace.
 
 **Changes.** Stage files or folders with the checkboxes, read the diff, write the message, then Commit or Commit & send.
 
-![Changes tab: the complete CRT monitor frame around the repository changes view, file tree, diff area, and commit box](docs/screenshots/changes.webp)
+![Changes tab: the complete CRT monitor frame around the file tree with staged files, an image shown before and after, and the commit box](docs/screenshots/changes.webp)
 
 **History.** Each commit's files open as a tree; clicking one shows what that commit changed.
 
-![History tab: the complete CRT monitor frame around branch lanes, commit details, changed files, and the diff](docs/screenshots/history.webp)
+![History tab: the complete CRT monitor frame around branch lanes, a commit's right-click menu, its changed files, and the diff](docs/screenshots/history.webp)
 
 ## Requirements
 
