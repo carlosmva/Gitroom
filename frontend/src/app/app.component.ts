@@ -83,6 +83,9 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     this.planet = new SignalField(canvas);
     this.planet.start();
     this.planet.setScrollElement(this.stagePane?.nativeElement ?? null);
+    // Keep the animated canvas static behind the workspace; this avoids WebView compositor
+    // repaints through the translucent panes. Globe mode resumes the animation on demand.
+    this.planet.setPlayMode(false);
   }
 
   ngOnDestroy(): void {

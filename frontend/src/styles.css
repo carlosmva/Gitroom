@@ -250,9 +250,8 @@ input:focus, select:focus, button:focus-visible {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: color-mix(in srgb, var(--abyss) 72%, transparent);
+  background: var(--abyss);
   border-right: 1px solid rgba(41, 64, 74, 0.9);
-  backdrop-filter: blur(22px);
   transition: opacity 0.2s var(--ease), visibility 0s;
 }
 /* Content keeps its width while the column slides shut, so nothing reflows mid-animation. */

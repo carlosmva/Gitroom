@@ -191,17 +191,23 @@ export class SignalField {
 
   /** Turns dragging on the canvas into spinning the planet. The caller makes the canvas reachable by the pointer. */
   setPlayMode(on: boolean): void {
-    if (on === this.playing) return;
+    if (on === this.playing) {
+      if (!on) this.cancelFrame();
+      return;
+    }
     this.playing = on;
     if (on) {
       this.canvas.addEventListener('pointerdown', this.onDragStart);
       this.canvas.addEventListener('dblclick', this.onResetView);
+      this.scheduleFrame();
       return;
     }
     this.canvas.removeEventListener('pointerdown', this.onDragStart);
     this.canvas.removeEventListener('dblclick', this.onResetView);
     this.endDrag();
     this.resetView();
+    this.cancelFrame();
+    if (this.running) this.render(this.clock.getElapsedTime());
   }
 
   private endDrag(): void {
