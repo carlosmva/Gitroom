@@ -32,10 +32,6 @@ The API binds to `127.0.0.1` by default and rejects paths outside `GIT_MANAGER_R
 
 ![A changed logo shown side by side: 64 × 64 before, 256 × 256 after](docs/screenshots/preview.webp)
 
-**Globe mode.** Hide the workspace and spin the globe; drag to turn it, double-click to reset.
-
-![The workspace hidden, leaving the dotted globe and a hint bar](docs/screenshots/globe.webp)
-
 ## Requirements
 
 - Rust toolchain (`cargo`, Rust 1.94+ recommended)

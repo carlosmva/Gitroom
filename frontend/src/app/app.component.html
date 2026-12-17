@@ -1,6 +1,4 @@
-<div class="app" [class.playing]="globeMode">
-  <canvas #planet class="signal-field" aria-hidden="true"></canvas>
-  <div class="veil" aria-hidden="true"></div>
+<div class="app">
 
   <header class="chrome" data-tauri-drag-region="deep">
     <div class="window-controls">
@@ -28,11 +26,6 @@
     </span>
     <div class="chrome-gap"></div>
     <div class="header-actions">
-      <span class="tip" [attr.data-tip]="globeMode ? 'Bring the workspace back.' : 'Hide the workspace and play with the globe.'">
-        <button type="button" class="icon-btn" [class.on]="globeMode" [attr.aria-pressed]="globeMode" aria-label="Globe mode" (click)="toggleGlobe()">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M1.75 8h12.5M8 1.75c2.3 2.4 2.3 10.1 0 12.5M8 1.75c-2.3 2.4-2.3 10.1 0 12.5"/></svg>
-        </button>
-      </span>
       <button class="auth-pill" type="button" [class.connected]="auth?.authenticated" (click)="openSettings()">
         <span class="dot"></span>
         <span>{{ auth?.authenticated ? (providerName + ' · ' + auth?.account) : 'Sign in to ' + providerName }}</span>
@@ -69,6 +62,9 @@
           </label>
         </div>
       }
+      <div class="rail-search">
+        <label for="remote-search">Find a remote repository<input id="remote-search" type="search" name="remoteQuery" [(ngModel)]="remoteQuery" placeholder="Name or owner" autocomplete="off"></label>
+      </div>
       <div class="rail-list">
         @if (remoteLoading) { <p class="empty" role="status">Checking {{ providerName }}…</p> }
         @else if (remoteError) { <p class="empty" role="alert">{{ remoteError }}</p> }
@@ -80,8 +76,9 @@
         }
         @else if (provider === 'bitbucket' && !workspace) { <p class="empty">No Bitbucket workspaces found for this account.</p> }
         @else if (!remoteRepos.length) { <p class="empty">No repositories here yet.</p> }
+        @else if (!visibleRemoteRepos.length) { <p class="empty">No remote repositories match “{{ remoteQuery }}”.</p> }
         @else {
-          @for (repo of remoteRepos; track repo.nameWithOwner) {
+          @for (repo of visibleRemoteRepos; track repo.nameWithOwner) {
             <article class="remote-card">
               <div>
                 <a [href]="repo.url" target="_blank" rel="noreferrer"><strong>{{ repo.nameWithOwner }}</strong></a>
@@ -145,7 +142,7 @@
       </div>
     </aside>
 
-    <div class="main" [attr.inert]="globeMode ? '' : null">
+    <div class="main">
       <section class="mast" [hidden]="!!openRepo">
         <div class="mast-copy">
           <p class="eyebrow">On this {{ platformName }} and on {{ providerName }}</p>
@@ -294,13 +291,6 @@
       }
     </div>
   </div>
-
-  @if (globeMode) {
-    <div class="globe-hint" role="status">
-      <span>Drag to spin the globe · double-click to reset</span>
-      <button type="button" class="ghost" (click)="toggleGlobe(false)">Show workspace</button>
-    </div>
-  }
 
   @if (settingsOpen) {
     <div class="settings-backdrop" (click)="closeSettings()">

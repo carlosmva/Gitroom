@@ -4,7 +4,6 @@ import { AfterViewInit, Component, ElementRef, HostListener, OnDestroy, ViewChil
 import { HttpErrorResponse } from '@angular/common/http';
 import { open } from '@tauri-apps/plugin-dialog';
 import { AuthStatus, GitProtocol, Provider, RemoteRepo, RepoSummary, RepositoryService } from './repository.service';
-import { SignalField } from './signal-field';
 import { SOUND_THEMES, SoundTheme, UiSoundName, UiSoundsService } from './ui-sounds.service';
 import { ToastService } from './toast.service';
 import { ToastStackComponent } from './toast-stack.component';
@@ -26,10 +25,8 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   private readonly sounds = inject(UiSoundsService);
   private readonly toasts = inject(ToastService);
 
-  @ViewChild('planet') private planetCanvas?: ElementRef<HTMLCanvasElement>;
   @ViewChild('stage', { static: true }) private stagePane?: ElementRef<HTMLElement>;
   @ViewChild('folderInput') private folderInput?: ElementRef<HTMLInputElement>;
-  private planet: SignalField | null = null;
 
   roots: string[] = [];
   platform = '';
@@ -58,6 +55,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   settingsSection: Provider | 'workspaces' | 'sound' | 'start' | 'buttons' | 'ai' | 'about' = this.provider;
   parkingLotOpen = true;
   private parkedPaths = new Set<string>();
+  private repoLastUsed = this.loadLastUsed();
   loginCode = '';
   loginUrl = '';
   loginMessage = '';
@@ -65,33 +63,21 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   maximized = false;
   showMore = false;
   workspaceQuery = '';
+  remoteQuery = '';
   selectedRepo = '';
   /** Scroll position of the repo list, restored when leaving a repo's view. */
   private listScroll = 0;
   railHidden = readRailHidden();
-  /** Workspace hidden, globe takes the pointer. */
-  globeMode = false;
-
   async ngOnInit(): Promise<void> {
     this.parkedPaths = this.loadParking();
     await this.refresh();
   }
 
   ngAfterViewInit(): void {
-    const canvas = this.planetCanvas?.nativeElement;
-    if (!canvas) return;
-    this.planet = new SignalField(canvas);
-    this.planet.start();
-    this.planet.setScrollElement(this.stagePane?.nativeElement ?? null);
-    // Keep the animated canvas static behind the workspace; this avoids WebView compositor
-    // repaints through the translucent panes. Globe mode resumes the animation on demand.
-    this.planet.setPlayMode(false);
   }
 
   ngOnDestroy(): void {
     this.stopLoginWatch();
-    this.planet?.stop();
-    this.planet = null;
   }
 
   @HostListener('document:keydown.escape', ['$event'])
@@ -102,10 +88,6 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     }
     // Escape inside a field belongs to the field (clearing a search, leaving a message box), not to navigation.
     if (event.target instanceof Element && event.target.closest('input, textarea, select')) return;
-    if (this.globeMode) {
-      this.toggleGlobe(false);
-      return;
-    }
     if (this.selectedRepo) this.closeRepo();
   }
 
@@ -117,13 +99,6 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     } catch {
       // The choice still applies for this visit.
     }
-  }
-
-  toggleGlobe(on = !this.globeMode): void {
-    if (on === this.globeMode) return;
-    this.globeMode = on;
-    this.sounds.play(on ? 'open' : 'back');
-    this.planet?.setPlayMode(on);
   }
 
   closeSettings(): void {
@@ -153,6 +128,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     this.auth = null;
     this.connectionError = '';
     this.remoteName = this.remoteDescription = this.remoteSource = this.projectKey = '';
+    this.remoteQuery = '';
     this.remoteVisibility = 'private';
     this.remotePush = true;
     this.showMore = false;
@@ -500,6 +476,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
 
   selectRepo(repo: RepoSummary): void {
     if (this.selectedRepo === repo.path) return;
+    this.rememberRepoUse(repo.path);
     this.sounds.play('select');
     this.listScroll = this.stagePane?.nativeElement.scrollTop ?? 0;
     this.selectedRepo = repo.path;
@@ -515,11 +492,23 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   }
 
   get activeLocalRepos(): RepoSummary[] {
-    return this.localRepos.filter((repo) => !this.parkedPaths.has(repo.path));
+    const active = this.localRepos.filter((repo) => !this.parkedPaths.has(repo.path));
+    return active
+      .map((repo, index) => ({ repo, index }))
+      .sort((a, b) => (this.repoLastUsed[b.repo.path] ?? 0) - (this.repoLastUsed[a.repo.path] ?? 0) || a.index - b.index)
+      .map(({ repo }) => repo);
   }
 
   get parkedRepos(): RepoSummary[] {
     return this.localRepos.filter((repo) => this.parkedPaths.has(repo.path));
+  }
+
+  get visibleRemoteRepos(): RemoteRepo[] {
+    const query = this.remoteQuery.trim().toLowerCase();
+    if (!query) return this.remoteRepos;
+    return this.remoteRepos.filter((repo) =>
+      `${repo.nameWithOwner} ${repo.description ?? ''}`.toLowerCase().includes(query),
+    );
   }
 
   get visibleLocalRepos(): RepoSummary[] {
@@ -570,6 +559,32 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       return new Set(paths.filter((path): path is string => typeof path === 'string'));
     } catch {
       return new Set();
+    }
+  }
+
+  private loadLastUsed(): Record<string, number> {
+    try {
+      const raw = localStorage.getItem('gitroom.repo-last-used');
+      if (!raw) return {};
+      const parsed = JSON.parse(raw) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+      return Object.fromEntries(
+        Object.entries(parsed).filter((entry): entry is [string, number] =>
+          typeof entry[0] === 'string' && typeof entry[1] === 'number' && Number.isFinite(entry[1]),
+        ),
+      );
+    } catch {
+      return {};
+    }
+  }
+
+  private rememberRepoUse(path: string): void {
+    const newest = Object.values(this.repoLastUsed).reduce((max, value) => Math.max(max, value), 0);
+    this.repoLastUsed[path] = Math.max(Date.now(), newest + 1);
+    try {
+      localStorage.setItem('gitroom.repo-last-used', JSON.stringify(this.repoLastUsed));
+    } catch {
+      // Recency still applies for this visit.
     }
   }
 
