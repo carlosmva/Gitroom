@@ -1,6 +1,6 @@
 [package]
 name = "gitroom"
-version = "1.1.0"
+version = "1.2.0"
 description = "Gitroom desktop shell"
 authors = ["Carlos Martinez"]
 edition = "2021"

@@ -1,6 +1,6 @@
 [package]
 name = "git-repo-manager"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 description = "Local-first Git, GitHub and Bitbucket Cloud repository manager"
 license = "MIT"

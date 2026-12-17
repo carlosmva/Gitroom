@@ -2,6 +2,7 @@
   <div class="detail-tabs" role="tablist" aria-label="Repo views">
     <button type="button" role="tab" [class.on]="tab === 'changes'" [attr.aria-selected]="tab === 'changes'" (click)="setTab('changes')">Changes <span class="tab-count">{{ changes ? changes.files.length : repo.changed_files }}</span></button>
     <button type="button" role="tab" [class.on]="tab === 'history'" [attr.aria-selected]="tab === 'history'" (click)="setTab('history')">History</button>
+    <button type="button" role="tab" [class.on]="tab === 'pulls'" [attr.aria-selected]="tab === 'pulls'" (click)="setTab('pulls')">Pull requests</button>
   </div>
   @if (changes; as set) {
     <div class="sync-state">
@@ -15,7 +16,8 @@
     </div>
   }
   <label class="branch-pick" [class.branch-flash]="motionKind === 'branch'">Branch
-    <select [ngModel]="workingBranch" (ngModelChange)="changeBranch($event)" [disabled]="busy === 'branch' || !branches.length">
+    <select [ngModel]="workingBranch" (ngModelChange)="changeBranch($event)" [disabled]="!!busy || !!changes?.operation || !branches.length">
+      @if (!workingBranch) { <option value="" disabled>Detached HEAD</option> }
       @for (branch of branches; track branch) { <option [value]="branch">{{ branch }}</option> }
     </select>
   </label>
@@ -33,7 +35,7 @@
           }
         </svg>
         @for (row of graph.rows; track row.hash) {
-          <div class="graph-row" role="button" tabindex="0" [class.on]="selectedCommit?.hash === row.hash" [attr.aria-pressed]="selectedCommit?.hash === row.hash" [style.height.px]="rowHeight" [style.paddingLeft.px]="graph.width + 6" (click)="selectCommit(row)" (contextmenu)="openCommitMenu($event, row)" (keydown.enter)="selectCommit(row)">
+          <div class="graph-row" role="button" tabindex="0" [class.on]="selectedCommit?.hash === row.hash" [attr.aria-pressed]="selectedCommit?.hash === row.hash" [style.height.px]="rowHeight" [style.paddingLeft.px]="graph.width + 6" (click)="selectCommit(row)" (contextmenu)="openMenu($event, { row })" (keydown.enter)="selectCommit(row)">
             <button type="button" class="hash-chip graph-hash" [class.copied]="copiedHash === row.hash" [attr.aria-label]="'Copy commit ' + row.short" (click)="$event.stopPropagation(); copyHash(row.hash)">{{ row.short }}</button>
             <span class="graph-subject" [title]="row.subject">{{ row.subject }}</span>
             <span class="graph-refs">
@@ -47,27 +49,24 @@
         }
       </div>
     } @else { <p class="detail-empty">This branch has no commits yet.</p> }
-    @for (menu of contextMenu ? [contextMenu] : []; track menu.nonce) {
-      <div class="commit-menu" role="menu" [style.left.px]="menu.x" [style.top.px]="menu.y" (click)="$event.stopPropagation()">
-        <div class="commit-menu-title">{{ menu.row.short }} · {{ menu.row.subject }}</div>
-        <button type="button" role="menuitem" (click)="historyAction('create-branch')" [disabled]="!!busy">Create branch here…</button>
-        <button type="button" role="menuitem" (click)="historyAction('rebase')" [disabled]="!!busy">Rebase current branch here…</button>
-        <button type="button" role="menuitem" (click)="historyAction('cherry-pick')" [disabled]="!!busy">Cherry-pick commit</button>
-        <button type="button" role="menuitem" (click)="copyHash(menu.row.hash); closeContextMenu()">Copy commit hash</button>
-      </div>
-    }
   </section>
 }
 
+@if (tab === 'pulls') {
+  <grm-pull-requests class="pr-pane" [repo]="repo" />
+} @else {
 <div class="detail-body" [class.motion-tab]="motionKind === 'tab'">
   <section class="side-pane">
     @if (tab === 'changes') {
       @if (changesLoading) { <p class="detail-empty">Reading changes…</p> }
-      @else if (!changes?.files?.length) { <p class="detail-empty">Nothing to commit. Every change is saved.</p> }
+      @else if (!changes) { <p class="detail-empty" role="alert">Couldn’t read changes. Try Refresh.</p> }
+      @else if (!changes.files.length) { <p class="detail-empty">Working tree clean. Nothing to commit.</p> }
       @else {
         <div class="list-head">
-          <span>{{ stagedCount }} of {{ changes?.files?.length }} staged</span>
-          <button type="button" class="link-btn" [disabled]="!!busy" (click)="allStaged ? unstageAll() : stageAll()">{{ allStaged ? 'Unstage all' : 'Stage all' }}</button>
+          <span>{{ stagedCount }} staged · {{ changes.files.length }} changed</span>
+          @if (changes.files.length > conflictCount) {
+            <button type="button" class="link-btn" [disabled]="!!busy" (click)="allStaged ? unstageAll() : stageAll()">{{ allStaged ? 'Unstage all' : conflictCount ? 'Stage others' : 'Stage all' }}</button>
+          }
         </div>
         <div class="file-tree" role="tree" aria-label="Changed files">
           @for (row of changeRows; track row.node.path) {
@@ -81,13 +80,15 @@
               [class.on]="!node.dir && diffTarget?.mode !== 'commit' && diffTarget?.file === node.path"
               [attr.aria-expanded]="node.dir ? !isCollapsed('changes', node.path) : null"
               [style.--depth]="row.depth"
+              [attr.aria-haspopup]="node.entry ? 'menu' : null"
+              (contextmenu)="node.entry && openMenu($event, { file: node.entry })"
               (click)="node.dir ? toggleFolder('changes', node.path) : openChange(node.entry!)"
               (keydown)="treeKey($event, 'changes', $index)">
               <input type="checkbox" class="stage-box"
                 [checked]="state === 'all'"
                 [indeterminate]="state === 'some'"
-                [disabled]="!!busy"
-                [attr.aria-label]="(state === 'all' ? 'Unstage ' : 'Stage ') + node.path"
+                [disabled]="!!busy || state === 'conflict'"
+                [attr.aria-label]="(state === 'conflict' ? 'Resolve first: ' : state === 'all' ? 'Unstage ' : 'Stage ') + node.path"
                 (click)="$event.preventDefault(); $event.stopPropagation(); toggleStage(node)">
               @if (node.dir) {
                 <span class="twisty" [class.closed]="isCollapsed('changes', node.path)" aria-hidden="true"></span>
@@ -97,19 +98,30 @@
                 <span class="tree-name" [title]="node.path">{{ node.name }}</span>
                 @if (node.entry!.old_path) { <span class="tree-from" [title]="'Renamed from ' + node.entry!.old_path">← {{ basename(node.entry!.old_path!) }}</span> }
                 <span class="status-letter" [attr.data-status]="statusOf(node.entry!)" [title]="statusOf(node.entry!)">{{ letter(statusOf(node.entry!)) }}</span>
+                <button type="button" class="file-more" aria-haspopup="menu" [attr.aria-label]="'Actions for ' + node.path" (click)="openMenu($event, { file: node.entry! })" (keydown)="$event.stopPropagation()">…</button>
               }
             </div>
           }
         </div>
-        @if (changes?.truncated) { <p class="detail-note">Showing the first 5000 changes.</p> }
+        @if (changes.truncated) { <p class="detail-note">Showing the first 5000 changes.</p> }
       }
+      @if (conflictCount) {
+        <div class="commit-box">
+          <strong class="commit-warn">{{ conflictCount }} unresolved conflict{{ conflictCount === 1 ? '' : 's' }}</strong>
+          <button type="button" (click)="openConflict()">Review conflict</button>
+        </div>
+      } @else if (changes?.operation; as operation) {
+        <div class="commit-box">
+          <p>Review staged changes. Git will use the prepared message.</p>
+          <button type="button" class="primary" [disabled]="!!busy" (click)="continueOperation()">Continue {{ operation }}</button>
+        </div>
+      } @else {
       <form class="commit-box" [class.commit-flash]="motionKind === 'commit'" (ngSubmit)="commit(false)">
         <textarea name="message" rows="3" [(ngModel)]="message" [disabled]="busy === 'commit'" placeholder="Summary of what changed&#10;&#10;More detail (optional)" aria-label="Commit message" (keydown)="commitShortcut($event)"></textarea>
         <div class="commit-meta">
           <span [class.over]="subjectLength > subjectLimit">{{ subjectLength }}/{{ subjectLimit }}</span>
-          <span>⌘↵ commits</span>
+          <span>Ctrl/⌘ + Enter</span>
         </div>
-        @if (conflictCount) { <p class="commit-warn">Resolve {{ conflictCount }} conflicted {{ conflictCount === 1 ? 'file' : 'files' }}, then stage {{ conflictCount === 1 ? 'it' : 'them' }}.</p> }
         <div class="commit-actions">
           <button type="submit" class="ghost" [disabled]="!canCommit">{{ busy === 'commit' ? 'Committing…' : 'Commit ' + stagedCount + (stagedCount === 1 ? ' file' : ' files') }}</button>
           <span class="tip above" data-tip="Commit, then upload it to the remote.">
@@ -117,6 +129,7 @@
           </span>
         </div>
       </form>
+      }
     } @else {
       @if (selectedCommit; as commit) {
         <div class="commit-card">
@@ -160,6 +173,7 @@
 
   <section class="diff-pane" aria-live="polite">
     @if (diffTarget; as target) {
+      @let file = target.mode === 'commit' ? undefined : changedFile(target.file);
       <header class="diff-head">
         <span class="diff-path" [title]="target.file">{{ target.file }}</span>
         <div class="diff-tools">
@@ -176,7 +190,9 @@
               }
             </div>
           }
-          @if (target.mode !== 'commit' && changedFile(target.file)?.staged && changedFile(target.file)?.unstaged) {
+          @if (file?.conflict) {
+            <strong class="commit-warn">Conflict</strong>
+          } @else if (file?.staged && file?.unstaged) {
             <div class="seg" role="group" aria-label="Diff side">
               <button type="button" [class.on]="target.mode === 'unstaged'" (click)="switchDiffMode('unstaged')">Unstaged</button>
               <button type="button" [class.on]="target.mode === 'staged'" (click)="switchDiffMode('staged')">Staged</button>
@@ -186,6 +202,16 @@
           }
         </div>
       </header>
+      @if (file && file.conflict) {
+        <div class="conflict-bar">
+          <p>{{ changes?.operation === 'rebase' ? 'Ours is the rebased history. Theirs is the replayed commit.' : 'Choose a whole file, or edit it on disk and mark it resolved.' }}</p>
+          <div>
+            <button type="button" [disabled]="!!busy" (click)="confirmFile(file, 'ours')">Use ours{{ sideDeleted(file, 'ours') ? ' (delete)' : '' }}</button>
+            <button type="button" [disabled]="!!busy" (click)="confirmFile(file, 'theirs')">Use theirs{{ sideDeleted(file, 'theirs') ? ' (delete)' : '' }}</button>
+            <button type="button" [disabled]="!!busy" (click)="confirmFile(file, 'edited')">Mark resolved</button>
+          </div>
+        </div>
+      }
       @if (showPreview && preview) {
         @if (preview.kind === 'image') {
           <div class="preview-grid" [class.pair]="preview.sides.length > 1">
@@ -206,7 +232,7 @@
       }
       @else if (diffLoading && !diff) { <p class="detail-empty">Loading changes…</p> }
       @else if (diff?.binary) { <p class="detail-empty">Binary file. There is no text to compare.</p> }
-      @else if (!diffLines.length) { <p class="detail-empty">No line changes. Only the file mode changed.</p> }
+      @else if (!diffLines.length) { <p class="detail-empty">{{ file?.conflict ? 'No combined diff available. Check the file on disk.' : 'No line changes.' }}</p> }
       @else {
         <div class="diff-body" [class.stale]="diffLoading">
           <div class="diff-lines">
@@ -222,3 +248,42 @@
     }
   </section>
 </div>
+}
+
+@if (contextMenu; as menu) {
+  <div #menuPanel class="commit-menu" role="menu" [style.left.px]="menu.x" [style.top.px]="menu.y" (click)="$event.stopPropagation()" (keydown)="menuKey($event)">
+    @if (menu.row; as row) {
+      <div class="commit-menu-title">{{ row.short }} · {{ row.subject }}</div>
+      <button type="button" role="menuitem" (click)="historyAction('create-branch')" [disabled]="!!busy || !!changes?.operation">Create branch here…</button>
+      <button type="button" role="menuitem" (click)="historyAction('rebase')" [disabled]="!!busy || !!changes?.operation">Rebase current branch here…</button>
+      <button type="button" role="menuitem" (click)="historyAction('cherry-pick')" [disabled]="!!busy || !!changes?.operation">Cherry-pick commit</button>
+      <button type="button" role="menuitem" (click)="copyHash(row.hash); closeContextMenu()">Copy commit hash</button>
+    } @else if (menu.file; as file) {
+      <div class="commit-menu-title" [title]="file.path">{{ file.path }}</div>
+      <button type="button" role="menuitem" (click)="closeContextMenu()">View {{ file.conflict ? 'conflict' : 'diff' }}</button>
+      <button type="button" role="menuitem" (click)="copyPath(file)">Copy relative path</button>
+      @if (file.conflict) {
+        <button type="button" role="menuitem" [disabled]="!!busy" (click)="confirmFile(file, 'ours')">Use ours{{ sideDeleted(file, 'ours') ? ' (delete)' : '' }}…</button>
+        <button type="button" role="menuitem" [disabled]="!!busy" (click)="confirmFile(file, 'theirs')">Use theirs{{ sideDeleted(file, 'theirs') ? ' (delete)' : '' }}…</button>
+        <button type="button" role="menuitem" [disabled]="!!busy" (click)="confirmFile(file, 'edited')">Mark resolved…</button>
+      } @else {
+        @if (file.unstaged) { <button type="button" role="menuitem" [disabled]="!!busy" (click)="stageFromMenu(file, true)">Stage file</button> }
+        @if (file.staged) { <button type="button" role="menuitem" [disabled]="!!busy" (click)="stageFromMenu(file, false)">Unstage file</button> }
+        @if (file.path.toLowerCase() !== '.gitignore') {
+          <button type="button" role="menuitem" [disabled]="!!busy" (click)="confirmFile(file, 'ignore')">Add to .gitignore…</button>
+        }
+      }
+    }
+  </div>
+}
+
+<dialog #confirmation class="file-confirm" aria-labelledby="file-action-title" (close)="pending = null">
+  @if (pending; as action) {
+    <h2 id="file-action-title">{{ action.file.path }}</h2>
+    <p>{{ action.explanation }}</p>
+    <div>
+      <button type="button" autofocus (click)="confirmation.close()">Cancel</button>
+      <button type="button" class="primary" [disabled]="!!busy" (click)="applyFile()">{{ action.choice === 'ignore' ? 'Add to .gitignore' : action.choice === 'edited' ? 'Mark resolved' : 'Use ' + action.choice }}</button>
+    </div>
+  }
+</dialog>

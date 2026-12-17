@@ -53,6 +53,7 @@ export type FileStatus = 'added' | 'modified' | 'deleted' | 'renamed' | 'untrack
 
 export interface ChangedFile {
   path: string;
+  conflict?: string;
   old_path: string | null;
   staged: FileStatus | null;
   unstaged: FileStatus | null;
@@ -60,6 +61,7 @@ export interface ChangedFile {
 
 export interface ChangeSet {
   files: ChangedFile[];
+  operation: GitOperation | null;
   branch: string | null;
   upstream: string | null;
   ahead: number;
@@ -69,6 +71,26 @@ export interface ChangeSet {
 }
 
 export type DiffMode = 'unstaged' | 'staged' | 'commit';
+
+export type ConflictChoice = 'ours' | 'theirs' | 'edited';
+export type GitOperation = 'merge' | 'rebase' | 'cherry-pick';
+
+export interface PullRequests {
+  provider: Provider;
+  repository: string;
+  url: string;
+  truncated: boolean;
+  items: {
+    number: number;
+    title: string;
+    url: string;
+    author: string;
+    source: string;
+    target: string;
+    draft: boolean;
+    updated: string;
+  }[];
+}
 
 export type HistoryAction = 'create-branch' | 'rebase' | 'cherry-pick';
 
@@ -127,7 +149,7 @@ export class RepositoryService {
   }
 
   /** Version of the backend API; matches `API_VERSION` in backend/src/main.rs. */
-  readonly apiVersion = 5;
+  readonly apiVersion = 6;
 
   getHealth(): Promise<{ ok: boolean; service: string; api?: number }> {
     return firstValueFrom(this.http.get<{ ok: boolean; service: string; api?: number }>(this.endpoint('/api/health')));
@@ -193,6 +215,22 @@ export class RepositoryService {
     return firstValueFrom(this.http.get<ChangeSet>(this.endpoint('/api/local-repos/changes'), { params: { path } }));
   }
 
+  getPullRequests(path: string): Promise<PullRequests> {
+    return firstValueFrom(this.http.get<PullRequests>(this.endpoint('/api/local-repos/pull-requests'), { params: { path } }));
+  }
+
+  ignore(path: string, file: string): Promise<CommandResponse> {
+    return firstValueFrom(this.http.post<CommandResponse>(this.endpoint('/api/local-repos/ignore'), { path, file }));
+  }
+
+  resolve(path: string, file: string, choice: ConflictChoice): Promise<CommandResponse> {
+    return firstValueFrom(this.http.post<CommandResponse>(this.endpoint('/api/local-repos/resolve'), { path, file, choice }));
+  }
+
+  continueOperation(path: string, operation: GitOperation): Promise<CommandResponse> {
+    return firstValueFrom(this.http.post<CommandResponse>(this.endpoint('/api/local-repos/continue'), { path, operation }));
+  }
+
   stage(path: string, files: string[]): Promise<CommandResponse> {
     return firstValueFrom(this.http.post<CommandResponse>(this.endpoint('/api/local-repos/stage'), { path, files }));
   }
@@ -212,7 +250,7 @@ export class RepositoryService {
     return firstValueFrom(this.http.get<FileDiff>(this.endpoint('/api/local-repos/diff'), { params }));
   }
 
-  /** URL of a file's bytes at one revision ("worktree", "index", "HEAD", a hash, or "hash^"), for img/iframe previews. */
+  /** Preview the working file, index, conflict stage, HEAD or a commit revision. */
   blobUrl(path: string, file: string, rev: string, nonce: number): string {
     const query = new URLSearchParams({ path, file, rev, v: String(nonce) });
     return this.endpoint(`/api/local-repos/blob?${query}`);

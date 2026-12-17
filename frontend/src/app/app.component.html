@@ -1,13 +1,8 @@
-<div class="app">
-  <svg class="crt-defs" aria-hidden="true" focusable="false">
-    <filter id="crt-warp" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
-      <feImage id="crt-map" result="map" preserveAspectRatio="none"/>
-      <feDisplacementMap id="crt-disp" in="SourceGraphic" in2="map" scale="0" xChannelSelector="R" yChannelSelector="G"/>
-    </filter>
-  </svg>
-  <div class="crt-frame">
+<div class="app" [attr.data-frame]="frameColor">
+  <span class="frame-drag" data-tauri-drag-region aria-hidden="true"></span>
+  <div class="crt-frame" [class.standby]="standby">
   <div class="crt-bezel" aria-hidden="true"></div>
-  <div class="crt-screen">
+  <div class="crt-screen" [attr.inert]="standby ? '' : null" [style.--brightness]="brightness + '%'">
 
   <header class="chrome" data-tauri-drag-region>
     <span class="drag-handle" data-tauri-drag-region aria-hidden="true"></span>
@@ -65,6 +60,7 @@
         <label for="remote-search">Find a remote repository<input id="remote-search" type="search" name="remoteQuery" [(ngModel)]="remoteQuery" placeholder="Name or owner" autocomplete="off"></label>
       </div>
       <div class="rail-list">
+        @let remotes = visibleRemoteRepos;
         @if (remoteLoading) { <p class="empty" role="status">Checking {{ providerName }}…</p> }
         @else if (remoteError) { <p class="empty" role="alert">{{ remoteError }}</p> }
         @else if (!auth?.authenticated) {
@@ -75,9 +71,9 @@
         }
         @else if (provider === 'bitbucket' && !workspace) { <p class="empty">No Bitbucket workspaces found for this account.</p> }
         @else if (!remoteRepos.length) { <p class="empty">No repositories here yet.</p> }
-        @else if (!visibleRemoteRepos.length) { <p class="empty">No remote repositories match “{{ remoteQuery }}”.</p> }
+        @else if (!remotes.length) { <p class="empty">No remote repositories match “{{ remoteQuery }}”. <button type="button" (click)="remoteQuery = ''">Clear search</button></p> }
         @else {
-          @for (repo of visibleRemoteRepos; track repo.nameWithOwner) {
+          @for (repo of remotes; track repo.nameWithOwner) {
             <article class="remote-card">
               <div>
                 <a [href]="repo.url" target="_blank" rel="noreferrer"><strong>{{ repo.nameWithOwner }}</strong></a>
@@ -136,15 +132,20 @@
     </aside>
 
     <div class="main">
-      <section class="mast" [class.motion-in]="refreshPulse" [hidden]="!!openRepo">
+      @let active = activeLocalRepos;
+      @let parked = parkedRepos;
+      @let matches = filterRepos(active);
+      @let parkedMatches = filterRepos(parked);
+      @let current = openRepo;
+      <section class="mast" [class.motion-in]="refreshPulse" [hidden]="!!current">
         <div class="mast-copy">
           <p class="eyebrow">On this {{ platformName }} and on {{ providerName }}</p>
           <h1>Your repos.</h1>
-          <p class="lede">Check looks for new work. Bring in downloads it. Send uploads yours.</p>
+          <p class="lede">Check fetches updates. Bring in pulls. Send pushes commits.</p>
         </div>
         <div class="mast-stats">
-          <div class="hero-stat"><strong>{{ activeLocalRepos.length }}</strong><span>on this page</span></div>
-          <div class="hero-stat"><strong>{{ parkedRepos.length }}</strong><span>in parking lot</span></div>
+          <div class="hero-stat"><strong>{{ active.length }}</strong><span>active</span></div>
+          <div class="hero-stat"><strong>{{ parked.length }}</strong><span>parked</span></div>
           <div class="hero-stat"><strong>{{ remoteRepos.length }}</strong><span>{{ providerName }} repos</span></div>
         </div>
         <section class="toolbar panel">
@@ -155,7 +156,7 @@
               <datalist id="known-folders">
                 @for (root of roots; track root) { <option [value]="root | displayPath"></option> }
               </datalist>
-              <button class="ghost" type="button" (click)="chooseFolder()">Choose</button>
+              @if (desktop) { <button class="ghost" type="button" (click)="chooseFolder()">Choose</button> }
               <button class="ghost" type="button" (click)="changeRoot()">Look</button>
             </div>
           </div>
@@ -166,40 +167,41 @@
         </section>
       </section>
 
-      <div #stage class="stage" [hidden]="!!openRepo">
+      <div #stage class="stage" [hidden]="!!current">
           <section class="panel project-board">
             <div class="section-heading">
-              <div><p class="eyebrow">This {{ platformName }}</p><h2>Folders on this {{ platformName }}</h2></div>
-              <span class="count">{{ visibleLocalRepos.length }}</span>
+              <h2>Local repos</h2>
+              <span class="count">{{ matches.length }}</span>
             </div>
-            @if (loading) { <p class="empty">Looking for repos…</p> }
+            @if (loading) { <p class="empty" role="status">Looking for repos…</p> }
             @else if (localError) { <p class="empty" role="alert">{{ localError }}</p> }
-            @else if (!selectedRoot) { <p class="empty">Type a folder path above, then click Look.</p> }
-            @else if (!localRepos.length) { <p class="empty">No repos in this folder.</p> }
-            @else if (!visibleLocalRepos.length) { <p class="empty">No folders match that search.</p> }
+            @else if (!selectedRoot) { <p class="empty">Enter a folder path above, then click Look.</p> }
+            @else if (!localRepos.length) { <p class="empty">No Git repos found. Try another folder or use Copy here in Remotes.</p> }
+            @else if (!active.length) { <p class="empty">All repos are parked. Use Bring back below to return one to this list.</p> }
+            @else if (!matches.length) { <p class="empty">No active repos match “{{ workspaceQuery }}”. <button type="button" (click)="workspaceQuery = ''">Clear search</button></p> }
             @else {
               <div class="repo-list">
-                @for (repo of visibleLocalRepos; track repo.path) {
-                  <article class="repo-row" [class.selected]="selectedRepo === repo.path" (click)="selectRepo(repo)">
+                @for (repo of matches; track repo.path) {
+                  <article class="repo-row">
                     <div class="repo-main">
                       <div class="repo-title">
                         <span class="repo-icon" aria-hidden="true"></span>
-                        <strong>{{ repo.name }}</strong>
+                        <button #opener type="button" class="repo-open" [attr.aria-label]="'Open ' + repo.name" [title]="(repo.path | displayPath) + ' · ' + (repo.branch ?? 'detached HEAD')" (click)="selectRepo(repo, opener)"><strong>{{ repo.name }}</strong></button>
                         <span class="branch">{{ repo.branch ?? 'detached HEAD' }}</span>
                       </div>
                       <p>{{ repo.path | displayPath }}</p>
                     </div>
                     <div class="repo-state" [class.dirty]="!repo.clean">
-                      <span class="glyph" aria-hidden="true">{{ repo.clean ? '■' : '▲' }}</span>{{ repo.clean ? 'All saved' : repo.changed_files + ' to send' }}
+                      <span class="glyph" aria-hidden="true">{{ repo.clean ? '■' : '▲' }}</span>{{ repo.clean ? 'Clean' : repo.changed_files + ' changed' }}
                     </div>
-                    <div class="repo-actions" (click)="$event.stopPropagation()">
+                    <div class="repo-actions">
                       <span class="tip" data-tip="Look for new work. Your files stay as they are.">
                         <button type="button" (click)="runAction(repo, 'fetch')" [disabled]="!!busy">{{ actionBusy(repo, 'fetch') ? 'Checking…' : 'Check' }}</button>
                       </span>
-                      <span class="tip" [attr.data-tip]="'Download new work onto this ' + platformName + '.'">
+                      <span class="tip" data-tip="Pull upstream commits only if the branch can fast-forward.">
                         <button type="button" class="bring" (click)="runAction(repo, 'pull')" [disabled]="!!busy">{{ actionBusy(repo, 'pull') ? 'Bringing in…' : 'Bring in' }}</button>
                       </span>
-                      <span class="tip" data-tip="Upload your saved work to the remote.">
+                      <span class="tip" data-tip="Push commits to the remote. Uncommitted changes stay here.">
                         <button type="button" class="send" (click)="runAction(repo, 'push')" [disabled]="!!busy">{{ actionBusy(repo, 'push') ? 'Sending…' : 'Send' }}</button>
                       </span>
                       <span class="tip" data-tip="Hide this folder from the home list. You can bring it back from the parking lot.">
@@ -216,18 +218,18 @@
             <div class="section-heading">
               <div><p class="eyebrow">Out of the way</p><h2>Parking lot</h2></div>
               <div class="parking-head">
-                <span class="count">{{ visibleParkedRepos.length }}</span>
-                @if (parkedRepos.length) {
-                  <button type="button" class="ghost tree-toggle" (click)="parkingLotOpen = !parkingLotOpen">{{ parkingLotOpen ? 'Hide' : 'Show' }}</button>
+                <span class="count">{{ parkedMatches.length }}</span>
+                @if (parked.length) {
+                  <button type="button" class="ghost tree-toggle" [attr.aria-expanded]="parkingLotOpen" (click)="parkingLotOpen = !parkingLotOpen">{{ parkingLotOpen ? 'Hide' : 'Show' }}</button>
                 }
               </div>
             </div>
-            @if (!parkedRepos.length) { <p class="empty">Park a folder when you want it off the home list.</p> }
-            @else if (!parkingLotOpen) { <p class="empty">{{ parkedRepos.length }} parked folder{{ parkedRepos.length === 1 ? '' : 's' }}.</p> }
-            @else if (!visibleParkedRepos.length) { <p class="empty">No parked folders match that search.</p> }
+            @if (!parked.length) { <p class="empty">Park a repo to hide it from the active list. Its files stay where they are.</p> }
+            @else if (!parkedMatches.length) { <p class="empty">No parked repos match that search. <button type="button" (click)="workspaceQuery = ''">Clear search</button></p> }
+            @else if (!parkingLotOpen) { <p class="empty">{{ parkedMatches.length }} parked repo{{ parkedMatches.length === 1 ? '' : 's' }}.</p> }
             @else {
               <div class="repo-list parked-list">
-                @for (repo of visibleParkedRepos; track repo.path) {
+                @for (repo of parkedMatches; track repo.path) {
                   <article class="repo-row parked">
                     <div class="repo-main">
                       <div class="repo-title">
@@ -237,7 +239,7 @@
                       </div>
                       <p>{{ repo.path | displayPath }}</p>
                     </div>
-                    <div class="repo-actions" (click)="$event.stopPropagation()">
+                    <div class="repo-actions">
                       <span class="tip" data-tip="Put this folder back on the home list.">
                         <button type="button" class="bring" (click)="unparkRepo(repo)">Bring back</button>
                       </span>
@@ -249,10 +251,10 @@
           </section>
       </div>
 
-      @if (openRepo; as repo) {
+      @if (current; as repo) {
         <section class="repo-view" [attr.aria-label]="repo.name">
           <header class="repo-view-head" [class.motion-in]="refreshPulse">
-            <button type="button" class="ghost back-btn" (click)="closeRepo()">&lt;- All repos</button>
+            <button #back type="button" class="ghost back-btn" (click)="closeRepo()">&lt;- All repos</button>
             <div class="repo-view-title">
               <div class="repo-title">
                 <span class="repo-icon" aria-hidden="true"></span>
@@ -262,16 +264,16 @@
               <p>{{ repo.path | displayPath }}</p>
             </div>
             <div class="repo-state" [class.dirty]="!repo.clean">
-              <span class="glyph" aria-hidden="true">{{ repo.clean ? '■' : '▲' }}</span>{{ repo.clean ? 'All saved' : repo.changed_files + ' to send' }}
+              <span class="glyph" aria-hidden="true">{{ repo.clean ? '■' : '▲' }}</span>{{ repo.clean ? 'Clean' : repo.changed_files + ' changed' }}
             </div>
             <div class="repo-actions">
               <span class="tip" data-tip="Look for new work. Your files stay as they are.">
                 <button type="button" (click)="runAction(repo, 'fetch')" [disabled]="!!busy">{{ actionBusy(repo, 'fetch') ? 'Checking…' : 'Check' }}</button>
               </span>
-              <span class="tip" [attr.data-tip]="'Download new work onto this ' + platformName + '.'">
+              <span class="tip" data-tip="Pull upstream commits only if the branch can fast-forward.">
                 <button type="button" class="bring" (click)="runAction(repo, 'pull')" [disabled]="!!busy">{{ actionBusy(repo, 'pull') ? 'Bringing in…' : 'Bring in' }}</button>
               </span>
-              <span class="tip" data-tip="Upload your saved work to the remote.">
+              <span class="tip" data-tip="Push commits to the remote. Uncommitted changes stay here.">
                 <button type="button" class="send" (click)="runAction(repo, 'push')" [disabled]="!!busy">{{ actionBusy(repo, 'push') ? 'Sending…' : 'Send' }}</button>
               </span>
             </div>
@@ -301,7 +303,7 @@
             <button type="button" [class.on]="settingsSection === 'sound'" (click)="settingsSection = 'sound'">Sound</button>
             <button type="button" [class.on]="settingsSection === 'start'" (click)="settingsSection = 'start'">How to start</button>
             <button type="button" [class.on]="settingsSection === 'buttons'" (click)="settingsSection = 'buttons'">The buttons</button>
-            <button type="button" [class.on]="settingsSection === 'ai'" (click)="settingsSection = 'ai'">For an AI</button>
+            <button type="button" [class.on]="settingsSection === 'ai'" (click)="settingsSection = 'ai'">AI &amp; MCP</button>
             <button type="button" [class.on]="settingsSection === 'about'" (click)="settingsSection = 'about'">About</button>
           </nav>
           <div class="settings-pane">
@@ -317,7 +319,7 @@
                   } @else if (remoteLoading) {
                     <p>Checking Bitbucket…</p>
                   } @else {
-                    <p><a href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank" rel="noreferrer">Create a scoped API token</a> for Bitbucket with Read access to Workspaces and Repositories. To create repos, add Admin access to Repositories.</p>
+                    <p><a href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank" rel="noreferrer">Create a scoped API token</a> with Read access to Workspaces and Repositories. For the PR tracker, add Read access to Pull requests. To create repos, add Admin access to Repositories.</p>
                     <form class="settings-block" (ngSubmit)="connectBitbucket(email.value, token)" autocomplete="off" ngNativeValidate>
                       <label>Atlassian email<input #email type="email" required [readOnly]="busy === 'login'"></label>
                       <label>API token<input #token type="password" required autocomplete="off" [readOnly]="busy === 'login'"></label>
@@ -356,8 +358,17 @@
               }
               @case ('appearance') {
                 <div class="settings-block">
-                  <span class="settings-label">Appearance</span>
-                  <p>Pick the phosphor color for the whole screen. Errors and deleted lines keep their alert tone.</p>
+                  <span class="settings-label" id="frame-label">Frame color</span>
+                  <div class="choices frame-choices" role="radiogroup" aria-labelledby="frame-label">
+                    @for (option of frameColors; track option.id) {
+                      <label class="choice" [class.on]="frameColor === option.id">
+                        <input type="radio" name="frame" [value]="option.id" [checked]="frameColor === option.id" (change)="pickFrame(option.id)">
+                        <strong><span class="frame-swatch" [attr.data-frame]="option.id" aria-hidden="true"></span>{{ option.label }}</strong>
+                      </label>
+                    }
+                  </div>
+                  <span class="settings-label">Screen phosphor</span>
+                  <p>Errors and deleted lines keep their alert tone.</p>
                   <div class="choices" role="radiogroup" aria-label="Accent color">
                     @for (option of accents; track option.id) {
                       <label class="choice" [class.on]="accent === option.id">
@@ -412,24 +423,26 @@
               @case ('start') {
                 <div class="settings-block">
                   <span class="settings-label">How to start</span>
-                  <p>In Terminal, go to the Gitroom folder and run <code>./scripts/dev.sh</code>. That starts the helper and this window’s page together.</p>
+                  <p>Enter the folder that holds your projects and click <strong>Look</strong>. You can work with local repos without signing in.</p>
+                  <p>Open a repo to review changes. Check files or folders to stage them, write a message, then choose <strong>Commit</strong> to save locally or <strong>Commit &amp; send</strong> to push as well.</p>
+                  <p>Use <strong>History</strong> to inspect earlier commits. Press <strong>Esc</strong> outside a text field to return to the repo list.</p>
                 </div>
               }
               @case ('buttons') {
                 <div class="settings-block">
                   <span class="settings-label">The buttons</span>
                   <p><strong>Check</strong> looks for new work. Your files stay as they are.</p>
-                  <p><strong>Bring in</strong> downloads new work onto this {{ platformName }}.</p>
-                  <p><strong>Send</strong> uploads your saved work to the repository’s remote.</p>
+                  <p><strong>Bring in</strong> pulls upstream commits only if Git can fast-forward without merging.</p>
+                  <p><strong>Send</strong> pushes commits, not uncommitted changes. A clean repo can still have commits to send.</p>
                   <p><strong>Copy here</strong> puts a remote repo into the folder you picked.</p>
                   <p><strong>Make it</strong> creates a repo on the selected provider.</p>
                 </div>
               }
               @case ('ai') {
                 <div class="settings-block">
-                  <span class="settings-label">For an AI</span>
-                  <p>Gitroom ships a small server in <code>mcp/server.mjs</code>. It speaks the Model Context Protocol over standard input and output, so Claude Desktop, VS Code, or any other MCP client can run it. It is not tied to one editor.</p>
-                  <p>Start Gitroom with <code>./scripts/dev.sh</code>, then give your client this configuration. Replace the path with the full path to <code>mcp/server.mjs</code> on this computer.</p>
+                  <span class="settings-label">AI &amp; MCP</span>
+                  <p>Gitroom runs without an AI model. To use Astra 6.3 or another model, connect your MCP client to Gitroom’s optional local server.</p>
+                  <p>Keep Gitroom open. From the source checkout, run <code>npm ci --prefix mcp</code> once. Give your client the full path to <code>mcp/server.mjs</code>:</p>
                   <pre>&#123;
   "mcpServers": &#123;
     "gitroom": &#123;
@@ -439,7 +452,8 @@
     &#125;
   &#125;
 &#125;</pre>
-                  <p>The same steps are written in <code>mcp/README.md</code>. The AI can list repos, check, bring in, send, copy, and make repos. Locked folders such as Trash are skipped.</p>
+                  <p>Try: “Use only <code>list_mac_repos</code>. Which repos have uncommitted changes?” The tool name is the same on Windows.</p>
+                  <p>Your client can share paths and branch names with its model. Review tool permissions before allowing pulls, pushes or repo creation. See <code>mcp/README.md</code> for details.</p>
                 </div>
               }
               @case ('about') {
@@ -460,12 +474,32 @@
     </div>
   }
   <div class="crt-glass" aria-hidden="true"></div>
-  <div class="crt-base" aria-hidden="true">
-    <span class="crt-base-label">GITROOM // CRT-90</span>
-    <span class="crt-base-center">POWER / SIGNAL / READY</span>
-    <span class="crt-base-controls"><i></i><i></i><i></i></span>
+  </div>
+  <div class="crt-badge" data-tauri-drag-region aria-hidden="true">
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <path d="M12 2 22 7.5v9L12 22 2 16.5v-9L12 2Zm0 20V11.5m-10-4 10 4.9 10-4.9M7 5l10 5v5"/>
+    </svg>
+    <span>gitroom</span>
   </div>
   </div>
+  <div class="crt-base" role="group" aria-label="Monitor controls">
+    <button type="button" aria-label="Display settings" aria-controls="settings-dialog"
+      [title]="settingsOpen ? 'Close settings' : 'Display settings'" [attr.aria-expanded]="settingsOpen"
+      [disabled]="standby" (click)="settingsOpen ? closeSettings() : openSettings('appearance')">≡</button>
+    <fieldset [disabled]="standby || settingsOpen">
+      <span class="rocker">
+        <button type="button" title="Dim screen" aria-label="Dim screen" [disabled]="brightness <= 70" (click)="brightness = brightness - 10">−</button>
+        <button type="button" title="Brighten screen" aria-label="Brighten screen" [disabled]="brightness >= 130" (click)="brightness = brightness + 10">+</button>
+      </span>
+      <span class="rocker">
+        <button type="button" title="Previous phosphor" aria-label="Previous phosphor" (click)="cycleAccent(-1)">‹</button>
+        <button type="button" title="Next phosphor" aria-label="Next phosphor" (click)="cycleAccent(1)">›</button>
+      </span>
+      <button type="button" title="Boost brightness" aria-label="Boost brightness" [attr.aria-pressed]="brightness === 130" (click)="brightness = brightness === 130 ? 100 : 130">☀</button>
+      <button type="button" title="Reset brightness and phosphor" aria-label="Reset brightness and phosphor" (click)="brightness = 100; pickAccent('amber')">↺</button>
+    </fieldset>
+    <span class="crt-led" aria-hidden="true"></span>
+    <button type="button" class="crt-power" [disabled]="settingsOpen" [attr.aria-label]="standby ? 'Wake display' : 'Put display in standby'" [title]="standby ? 'Wake display' : 'Display standby'" (click)="standby = !standby">⏻</button>
   </div>
   <grm-toast-stack />
   <grm-tooltip-layer />

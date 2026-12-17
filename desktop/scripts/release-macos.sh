@@ -55,7 +55,8 @@ env -u APPLE_ID -u APPLE_PASSWORD -u APPLE_TEAM_ID -u APPLE_API_KEY -u APPLE_API
 
 BUNDLE="$ROOT/src-tauri/target/$TARGET/release/bundle"
 APP="$BUNDLE/macos/Gitroom.app"
-DMG="$(find "$BUNDLE/dmg" -name 'Gitroom_*.dmg' -print -quit)"
+VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+DMG="$BUNDLE/dmg/Gitroom_${VERSION}_universal.dmg"
 [[ -d "$APP" && -f "$DMG" ]] || fail "Tauri did not produce the app and DMG under $BUNDLE"
 
 echo "== Verifying signatures"

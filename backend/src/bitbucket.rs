@@ -130,7 +130,7 @@ impl Protocol {
     }
 }
 
-fn valid_slug(s: &str) -> bool {
+pub(super) fn valid_slug(s: &str) -> bool {
     s.bytes().any(|b| b.is_ascii_alphanumeric())
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
@@ -232,6 +232,9 @@ async fn send(request: RequestBuilder, credentials: &Credentials) -> Result<Resp
         StatusCode::FORBIDDEN if response.url().path().ends_with("/user/workspaces") => {
             "Bitbucket returned 403 when listing workspaces. Check that the token has read:workspace:bitbucket and your organization allows API tokens."
         }
+        StatusCode::FORBIDDEN if response.url().path().ends_with("/pullrequests") => {
+            "Bitbucket returned 403 when listing pull requests. Check repository access and grant read:pullrequest:bitbucket to your API token."
+        }
         StatusCode::FORBIDDEN => {
             "Bitbucket returned 403. Check workspace permissions and grant read:repository:bitbucket for browsing or admin:repository:bitbucket for creation."
         }
@@ -258,6 +261,18 @@ impl Client {
         })
     }
 
+    async fn page<T: DeserializeOwned>(
+        &self,
+        credentials: &Credentials,
+        url: &str,
+    ) -> Result<Page<T>, ApiError> {
+        send(self.http.get(url), credentials)
+            .await?
+            .json()
+            .await
+            .map_err(|_| ApiError::upstream("Unexpected Bitbucket Cloud response."))
+    }
+
     async fn list<T: DeserializeOwned>(
         &self,
         credentials: &Credentials,
@@ -266,11 +281,7 @@ impl Client {
         let mut url = format!("{}{path}", self.api);
         let mut items = Vec::new();
         loop {
-            let page = send(self.http.get(&url), credentials)
-                .await?
-                .json::<Page<T>>()
-                .await
-                .map_err(|_| ApiError::upstream("Unexpected Bitbucket Cloud response."))?;
+            let page = self.page::<T>(credentials, &url).await?;
             items.extend(page.values);
             let Some(next) = page.next else {
                 return Ok(items);
@@ -327,6 +338,22 @@ impl Client {
                 })
             })
             .collect()
+    }
+
+    pub(super) async fn pull_requests(
+        &self,
+        repository: &str,
+        limit: usize,
+    ) -> Result<(Vec<super::pull_requests::BitbucketPullRequest>, bool), ApiError> {
+        check_name(repository)?;
+        let url = format!(
+            "{}repositories/{repository}/pullrequests?state=OPEN&sort=-updated_on&pagelen={limit}\
+             &fields=next,values.id,values.title,values.author.display_name,values.author.nickname,\
+             values.source.branch.name,values.destination.branch.name,values.draft,values.updated_on",
+            self.api
+        );
+        let page = self.page(&credentials().await?, &url).await?;
+        Ok((page.values, page.next.is_some()))
     }
 
     pub(super) async fn create(

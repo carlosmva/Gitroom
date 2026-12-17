@@ -2,13 +2,9 @@
 
 This is a small Model Context Protocol server. It talks over standard input and output, which is the usual way MCP clients start a local tool. It does not depend on Cursor, VS Code, or any other editor.
 
-The server calls the Gitroom helper at `http://127.0.0.1:8787`. Start that first:
+Keep the Gitroom desktop app running, or [start the development server](../README.md#run-in-development). The MCP server calls the local helper at `http://127.0.0.1:8787`.
 
-```bash
-./scripts/dev.sh
-```
-
-Then point your MCP client at this file. Use the full path to `server.mjs` on your Mac.
+From a source checkout, run `npm ci --prefix mcp` once. Configure your MCP client with the absolute path to `server.mjs`. On Windows, use forward slashes in JSON paths, for example `C:/Projects/Gitroom/mcp/server.mjs`.
 
 ```json
 {
@@ -24,25 +20,25 @@ Then point your MCP client at this file. Use the full path to `server.mjs` on yo
 }
 ```
 
-Install the Node packages in this folder once, if they are not already there:
+## Example: review a workspace with Astra 6.3
 
-```bash
-npm install
-```
+Select Astra 6.3 in a client that offers it and enable only `list_mac_repos` for this check. The client launches the Node process; Gitroom doesn't need a model API key.
 
-You can also start the process yourself with `npm start`. A client that launches the command above does not need that extra step.
+> Use only Gitroom’s `list_mac_repos` on the first configured workspace. List repos with uncommitted changes, then list branches reported ahead or behind. Don’t fetch or change anything.
+
+The tool returns local paths, branch summaries and change counts, not file contents. Ahead/behind reflects the last fetch. The client may forward results to its model provider. Use client permissions, not just the prompt, to restrict tools: fetching updates Git refs, pulling changes files, and pushing or creating repos can publish work. Keep credentials in Gitroom or Git’s credential manager, never in the prompt.
 
 ## Tools
 
-- `list_mac_repos` lists folders on this Mac
+- `list_mac_repos` lists local repos on all platforms. Pass an absolute `root` or omit it to use the first configured workspace.
 - `list_github_repos` lists repos for the signed-in GitHub account
 - `github_status` says whether `gh` is signed in
 - `bitbucket_status` shows the connected Bitbucket Cloud account and workspace slugs
 - `list_bitbucket_repos` lists repositories in a Bitbucket `workspace`
 - `check_repo` looks for new work (`git fetch`)
 - `bring_in` downloads new work (`git pull --ff-only`)
-- `send_changes` uploads saved work (`git push`)
-- `copy_repo` copies a GitHub or Bitbucket Cloud repo onto this Mac. Use `provider: "bitbucket"` for a `workspace/repo` name or paste a credential-free Bitbucket clone URL.
+- `send_changes` pushes commits, not uncommitted edits (`git push`)
+- `copy_repo` clones a GitHub or Bitbucket Cloud repo locally. Use `provider: "bitbucket"` for a `workspace/repo` name or paste a credential-free Bitbucket clone URL.
 - `make_github_repo` creates a GitHub repo
 - `make_bitbucket_repo` creates a private or public `workspace/repo`, optionally in a `project` (key). Supply `folder` to add `origin` and push, or set `sendFolder: false` to skip the push.
 

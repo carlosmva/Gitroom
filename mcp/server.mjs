@@ -26,12 +26,12 @@ function text(value) {
 
 const server = new McpServer({
   name: 'gitroom',
-  version: '1.1.0',
+  version: '1.2.0',
 });
 
 server.registerTool('list_mac_repos', {
-  description: 'List Git repositories on this Mac under a workspace folder. Words: folders on this Mac.',
-  inputSchema: { root: z.string().describe('Absolute folder to look in. Omit to use the first configured folder.') },
+  description: 'List local Git repositories, branch status and uncommitted change counts in a workspace.',
+  inputSchema: { root: z.string().min(1).optional().describe('Absolute folder to look in. Omit to use the first configured folder.') },
 }, async ({ root }) => {
   const query = root ? `?root=${encodeURIComponent(root)}` : '';
   return text(await call(`/api/local-repos${query}`));
@@ -63,8 +63,8 @@ server.registerTool('list_bitbucket_repos', {
 const protocol = z.enum(['ssh', 'https']).optional().describe('Bitbucket Git protocol for a new remote. Defaults to SSH.');
 
 server.registerTool('check_repo', {
-  description: 'Check a repo on this Mac for new work. Same as the Check button (git fetch).',
-  inputSchema: { path: z.string().describe('Absolute path of the repo on this Mac.') },
+  description: 'Fetch remote updates without changing working files. Same as Check (git fetch).',
+  inputSchema: { path: z.string().describe('Absolute path of the local repo.') },
 }, async ({ path }) => text(await call('/api/local-repos/action', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
@@ -72,8 +72,8 @@ server.registerTool('check_repo', {
 })));
 
 server.registerTool('bring_in', {
-  description: 'Download new work into a repo on this Mac. Same as the Bring in button (git pull --ff-only).',
-  inputSchema: { path: z.string().describe('Absolute path of the repo on this Mac.') },
+  description: 'Fast-forward the local branch from upstream. Same as Bring in (git pull --ff-only).',
+  inputSchema: { path: z.string().describe('Absolute path of the local repo.') },
 }, async ({ path }) => text(await call('/api/local-repos/action', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
@@ -81,8 +81,8 @@ server.registerTool('bring_in', {
 })));
 
 server.registerTool('send_changes', {
-  description: 'Upload saved work from a repo on this Mac. Same as the Send button (git push).',
-  inputSchema: { path: z.string().describe('Absolute path of the repo on this Mac.') },
+  description: 'Push commits to the remote, not uncommitted changes. Same as Send (git push).',
+  inputSchema: { path: z.string().describe('Absolute path of the local repo.') },
 }, async ({ path }) => text(await call('/api/local-repos/action', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
@@ -90,7 +90,7 @@ server.registerTool('send_changes', {
 })));
 
 server.registerTool('copy_repo', {
-  description: 'Copy a GitHub or Bitbucket Cloud repository onto this Mac.',
+  description: 'Clone a GitHub or Bitbucket Cloud repository into a local folder.',
   inputSchema: {
     provider: z.enum(['github', 'bitbucket']).optional().describe('Provider for shorthand names. Defaults to GitHub.'),
     name: z.string().describe('owner/repo, workspace/repo or a clone URL without credentials.'),
@@ -129,7 +129,7 @@ server.registerTool('make_github_repo', {
     name: z.string().describe('Repository name, like acme/new-project.'),
     who: z.enum(['private', 'public', 'internal']).optional().describe('Who can see it. Defaults to private.'),
     note: z.string().optional().describe('Short description.'),
-    folder: z.string().optional().describe('Optional existing folder on this Mac to send up.'),
+    folder: z.string().optional().describe('Existing local repository to connect to GitHub.'),
     sendFolder: z.boolean().optional().describe('Send that folder to GitHub. Defaults to true when a folder is set.'),
   },
 }, async ({ name, who, note, folder, sendFolder }) => text(await call('/api/remote-repos', {

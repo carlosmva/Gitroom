@@ -1,4 +1,6 @@
 mod bitbucket;
+mod file_actions;
+mod pull_requests;
 
 use axum::{
     extract::{Query, State},
@@ -281,6 +283,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/local-repos/history", get(history))
         .route("/api/local-repos/commit", get(commit_files).post(create_commit))
         .route("/api/local-repos/changes", get(local_changes))
+        .route("/api/local-repos/ignore", post(file_actions::ignore))
+        .route("/api/local-repos/resolve", post(file_actions::resolve))
+        .route("/api/local-repos/continue", post(continue_operation))
+        .route("/api/local-repos/pull-requests", get(pull_requests::list))
         .route("/api/local-repos/stage", post(stage_files))
         .route("/api/local-repos/unstage", post(unstage_files))
         .route("/api/local-repos/diff", get(file_diff))
@@ -327,7 +333,7 @@ async fn config(State(state): State<AppState>) -> Json<ConfigResponse> {
 /// Bumped whenever an endpoint the UI depends on is added or changes shape. The UI compares it with
 /// the version it was built for, so a stale helper left running on the port is reported instead of
 /// failing request by request.
-const API_VERSION: u32 = 5;
+const API_VERSION: u32 = 6;
 
 async fn health() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "ok": true, "service": "git-repo-manager", "api": API_VERSION }))
@@ -883,6 +889,8 @@ const MAX_DIFF_LINES: usize = 3000;
 struct ChangedFile {
     path: String,
     old_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    conflict: Option<String>,
     staged: Option<&'static str>,
     unstaged: Option<&'static str>,
 }
@@ -890,6 +898,7 @@ struct ChangedFile {
 #[derive(Debug, Serialize)]
 struct ChangesResponse {
     files: Vec<ChangedFile>,
+    operation: Option<&'static str>,
     branch: Option<String>,
     upstream: Option<String>,
     ahead: u64,
@@ -946,12 +955,59 @@ async fn local_changes(
     if !output.success {
         return Err(ApiError::upstream(command_error("git status", &output)));
     }
-    Ok(Json(parse_status_v2(&output.stdout)))
+    let mut changes = parse_status_v2(&output.stdout);
+    changes.operation = pending_operation(&path).await?;
+    Ok(Json(changes))
+}
+
+async fn pending_operation(path: &Path) -> Result<Option<&'static str>, ApiError> {
+    // Linked worktrees have their own operation state, not a .git directory.
+    let dir = run_git(path, &["rev-parse", "--absolute-git-dir"]).await?;
+    if !dir.success {
+        return Err(ApiError::upstream(command_error("git rev-parse", &dir)));
+    }
+    let git = Path::new(dir.stdout.trim_end_matches(['\r', '\n']));
+    Ok(if git.join("rebase-merge").is_dir() || git.join("rebase-apply/rebasing").exists() {
+        Some("rebase")
+    } else if git.join("CHERRY_PICK_HEAD").is_file() {
+        Some("cherry-pick")
+    } else if git.join("MERGE_HEAD").is_file() {
+        Some("merge")
+    } else {
+        None
+    })
+}
+
+#[derive(Deserialize)]
+struct ContinueRequest {
+    path: String,
+    operation: String,
+}
+
+async fn continue_operation(
+    State(state): State<AppState>,
+    Json(request): Json<ContinueRequest>,
+) -> Result<Json<CommandResponse>, ApiError> {
+    let path = validate_existing_path(&request.path, &root_snapshot(&state.roots))?;
+    let operation = pending_operation(&path).await?
+        .filter(|&operation| operation == request.operation)
+        .ok_or_else(|| ApiError::bad_request("The Git operation has changed. Refresh and try again."))?;
+    // Keep Git's prepared message. Never start an interactive editor in the helper.
+    let output = run_git(&path, &["-c", "core.editor=true", operation, "--continue"]).await?;
+    if !output.success {
+        return Err(ApiError::upstream(command_error(operation, &output)));
+    }
+    Ok(Json(CommandResponse {
+        ok: true,
+        message: format!("Continued {operation}."),
+        repo: Some(repo_summary(&path).await?),
+    }))
 }
 
 fn parse_status_v2(raw: &str) -> ChangesResponse {
     let mut changes = ChangesResponse {
         files: Vec::new(),
+        operation: None,
         branch: None,
         upstream: None,
         ahead: 0,
@@ -986,7 +1042,7 @@ fn parse_status_v2(raw: &str) -> ChangesResponse {
             Some(b'u') => record.splitn(11, ' ').collect(),
             Some(b'?') => {
                 if let Some(file) = record.strip_prefix("? ") {
-                    changes.files.push(ChangedFile { path: file.to_string(), old_path: None, staged: None, unstaged: Some("untracked") });
+                    changes.files.push(ChangedFile { path: file.to_string(), old_path: None, conflict: None, staged: None, unstaged: Some("untracked") });
                 }
                 continue;
             }
@@ -997,18 +1053,20 @@ fn parse_status_v2(raw: &str) -> ChangesResponse {
         let (x, y) = (codes.next().unwrap_or('.'), codes.next().unwrap_or('.'));
         let file = file.to_string();
         let changed = match entry[0] {
-            "u" => ChangedFile { path: file, old_path: None, staged: Some("conflict"), unstaged: Some("conflict") },
+            "u" => ChangedFile { path: file, old_path: None, conflict: Some((*code).to_string()), staged: None, unstaged: Some("conflict") },
             "2" => ChangedFile {
                 path: file,
+                conflict: None,
                 old_path: records.next().filter(|old| !old.is_empty()).map(ToString::to_string),
                 staged: status_letter(x),
                 unstaged: status_letter(y),
             },
-            _ => ChangedFile { path: file, old_path: None, staged: status_letter(x), unstaged: status_letter(y) },
+            _ => ChangedFile { path: file, old_path: None, conflict: None, staged: status_letter(x), unstaged: status_letter(y) },
         };
         changes.files.push(changed);
     }
-    changes.files.sort_by(|left, right| left.path.cmp(&right.path));
+    // A truncated list must never hide unresolved paths behind ordinary changes.
+    changes.files.sort_by(|a, b| b.conflict.is_some().cmp(&a.conflict.is_some()).then_with(|| a.path.cmp(&b.path)));
     if changes.files.len() > MAX_CHANGED_FILES {
         changes.files.truncate(MAX_CHANGED_FILES);
         changes.truncated = true;
@@ -1065,6 +1123,18 @@ async fn has_head(path: &Path) -> Result<bool, ApiError> {
     Ok(run_git(path, &["rev-parse", "--verify", "--quiet", "HEAD"]).await?.success)
 }
 
+async fn check_staging_paths(path: &Path, files: &[&str]) -> Result<(), ApiError> {
+    let args = pathspec_args(&["ls-files", "--unmerged", "-z"], files);
+    let result = run_command_owned("git", &args, Some(path)).await?;
+    if !result.success {
+        return Err(ApiError::upstream(command_error("git ls-files", &result)));
+    }
+    if !result.stdout.is_empty() {
+        return Err(ApiError::bad_request("Resolve conflicted files individually before staging."));
+    }
+    Ok(())
+}
+
 async fn stage_files(
     State(state): State<AppState>,
     Json(request): Json<FilesRequest>,
@@ -1072,6 +1142,7 @@ async fn stage_files(
     let path = validate_existing_path(&request.path, &root_snapshot(&state.roots))?;
     checked_files(&request.files)?;
     let files: Vec<&str> = request.files.iter().map(String::as_str).collect();
+    check_staging_paths(&path, &files).await?;
     let output = run_command_owned("git", &pathspec_args(&["add", "-A"], &files), Some(&path)).await?;
     if !output.success {
         return Err(ApiError::upstream(command_error("git add", &output)));
@@ -1090,6 +1161,7 @@ async fn unstage_files(
     let path = validate_existing_path(&request.path, &root_snapshot(&state.roots))?;
     checked_files(&request.files)?;
     let files: Vec<&str> = request.files.iter().map(String::as_str).collect();
+    check_staging_paths(&path, &files).await?;
     let (command, args) = if has_head(&path).await? {
         ("git restore", pathspec_args(&["restore", "--staged"], &files))
     } else {
@@ -1224,7 +1296,7 @@ async fn file_diff(
 struct BlobQuery {
     path: String,
     file: String,
-    /// "worktree", "index", "HEAD", a commit hash, or a commit hash followed by "^" (its first parent).
+    /// Working tree, index, ours/theirs, HEAD, a commit hash or its first parent.
     rev: String,
 }
 
@@ -1262,6 +1334,8 @@ async fn file_blob(
         rev => {
             let object = match rev {
                 "index" => format!(":{file}"),
+                "ours" => format!(":2:{file}"),
+                "theirs" => format!(":3:{file}"),
                 "HEAD" => format!("HEAD:{file}"),
                 commit => {
                     let hash = commit.strip_suffix('^').unwrap_or(commit);

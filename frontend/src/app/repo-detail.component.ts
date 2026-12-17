@@ -1,4 +1,4 @@
-import { Component, EventEmitter, HostListener, Input, OnChanges, OnDestroy, Output, SimpleChanges, inject } from '@angular/core';
+import { Component, ElementRef, EventEmitter, HostListener, Input, OnChanges, OnDestroy, Output, SimpleChanges, ViewChild, inject } from '@angular/core';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { FormsModule } from '@angular/forms';
 import { errorMessage } from './errors';
@@ -8,6 +8,7 @@ import {
   ChangeSet,
   ChangedFile,
   CommitFile,
+  ConflictChoice,
   DiffLine,
   DiffMode,
   HistoryAction,
@@ -16,12 +17,13 @@ import {
   RepoSummary,
   RepositoryService,
 } from './repository.service';
+import { PullRequestsComponent } from './pull-requests.component';
 import { ToastService } from './toast.service';
 import { UiSoundsService } from './ui-sounds.service';
 import { PreviewKind, hasTextDiff, previewKind } from './preview';
 
 interface PreviewSide {
-  label: 'Before' | 'After';
+  label: 'Before' | 'After' | 'Ours' | 'Theirs';
   url: string;
   /** Trusted iframe source; set for PDFs only. */
   frame: SafeResourceUrl | null;
@@ -37,8 +39,8 @@ interface Preview {
 /** Unfinished commit messages per repo path, kept while the app runs so leaving a repo does not lose them. */
 const drafts = new Map<string, string>();
 
-type Tab = 'changes' | 'history';
-type StageState = 'all' | 'some' | 'none';
+type Tab = 'changes' | 'history' | 'pulls';
+type StageState = 'all' | 'some' | 'none' | 'conflict';
 type TreeKind = 'changes' | 'commit';
 
 interface DiffTarget {
@@ -48,13 +50,8 @@ interface DiffTarget {
   oldPath: string | null;
 }
 
-interface CommitContextMenu {
-  x: number;
-  y: number;
-  row: LaidCommit;
-  /** New value on every open so the menu node is recreated and its entry animation restarts. */
-  nonce: number;
-}
+type MenuTarget = { row: LaidCommit; file?: never } | { file: ChangedFile; row?: never };
+type ContextMenu = MenuTarget & { x: number; y: number; trigger: HTMLElement };
 
 /** Header lines every diff has; the file path is already in the pane header. */
 const HIDDEN_META = /^(diff --git |index |--- |\+\+\+ )/;
@@ -72,7 +69,7 @@ const STATUS_LETTER: Record<string, string> = {
 @Component({
   selector: 'grm-repo-detail',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, PullRequestsComponent],
   templateUrl: './repo-detail.component.html',
 })
 export class RepoDetailComponent implements OnChanges, OnDestroy {
@@ -115,7 +112,11 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
   private copiedTimer: number | null = null;
   /** True once the user picked a commit; until then the selection follows the newest commit. */
   private commitPinned = false;
-  contextMenu: CommitContextMenu | null = null;
+  contextMenu: ContextMenu | null = null;
+  private readonly host = inject(ElementRef<HTMLElement>);
+  @ViewChild('menuPanel') private menuPanel?: ElementRef<HTMLElement>;
+  @ViewChild('confirmation') private confirmation!: ElementRef<HTMLDialogElement>;
+  pending: { file: ChangedFile; choice: ConflictChoice | 'ignore'; explanation: string } | null = null;
   /** Short-lived cue for tab, branch, and commit transitions. Cleared so a later change can restart it. */
   motionKind: '' | 'tab' | 'branch' | 'commit' = '';
   /** Paths that just staged or unstaged, used for a one-shot row flash. */
@@ -124,7 +125,6 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
   private motionTimer: number | null = null;
   private stageGeneration = 0;
   private stageTimer: number | null = null;
-  private menuNonce = 0;
 
   diffTarget: DiffTarget | null = null;
   diff: FileDiff | null = null;
@@ -169,8 +169,10 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
 
   setTab(tab: Tab): void {
     if (tab === this.tab) return;
+    this.closeContextMenu();
     this.tab = tab;
     this.pulse('tab');
+    if (tab === 'pulls') return;
     const wantsCommitDiff = tab === 'history';
     if (this.diffTarget && (this.diffTarget.mode === 'commit') !== wantsCommitDiff) this.clearDiff();
     if (wantsCommitDiff && !this.diffTarget) this.openFirstCommitFile();
@@ -205,7 +207,7 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
   }
 
   get allStaged(): boolean {
-    return !!this.changes?.files.length && this.stagedCount === this.changes.files.length && this.changes.files.every((file) => !file.unstaged);
+    return this.stagedCount > 0 && !!this.changes?.files.every(file => file.conflict || !file.unstaged);
   }
 
   get subjectLength(): number {
@@ -213,22 +215,27 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
   }
 
   get canCommit(): boolean {
-    return !this.busy && this.stagedCount > 0 && this.conflictCount === 0 && this.message.trim().length > 0;
+    return !this.busy && !this.changes?.operation && this.stagedCount > 0 && this.conflictCount === 0 && this.message.trim().length > 0;
   }
 
   toggleStage(node: FileTreeNode<ChangedFile>): void {
     if (this.busy) return;
-    const files = node.files;
-    if (files.every((file) => fileStageState(file) === 'all')) void this.unstageFiles(files);
-    else void this.stageFiles(files.filter((file) => fileStageState(file) !== 'all'));
+    const files = node.files.filter(file => !file.conflict);
+    if (this.stageState(node.path) === 'all') void this.unstageFiles(files);
+    else void this.stageFiles(files.filter(file => !!file.unstaged));
   }
 
   stageAll(): void {
-    if (this.changes) void this.stageFiles(this.changes.files.filter((file) => fileStageState(file) !== 'all'));
+    if (this.changes) void this.stageFiles(this.changes.files.filter(file => !file.conflict && !!file.unstaged));
   }
 
   unstageAll(): void {
     if (this.changes) void this.unstageFiles(this.changes.files.filter((file) => file.staged));
+  }
+
+  openConflict(): void {
+    const conflict = this.changes?.files.find(file => file.conflict);
+    if (conflict) this.openChange(conflict);
   }
 
   openChange(file: ChangedFile, mode?: DiffMode): void {
@@ -276,34 +283,108 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
     }
   }
 
-  // ── History ──────────────────────────────────────────────────────
+  // ── Context menus and file actions ────────────────────────────────
 
-  openCommitMenu(event: MouseEvent, row: LaidCommit): void {
+  openMenu(event: MouseEvent | KeyboardEvent, target: MenuTarget): void {
+    if (!(event.currentTarget instanceof HTMLElement)) return;
     event.preventDefault();
     event.stopPropagation();
-    const pad = 8;
-    const width = 248;
-    const height = 196;
-    const screen = document.querySelector('.crt-screen');
-    const warped = !!screen && getComputedStyle(screen).filter !== 'none';
-    let originX = 0;
-    let originY = 0;
-    let limitW = window.innerWidth;
-    let limitH = window.innerHeight;
-    if (warped && screen) {
-      const box = screen.getBoundingClientRect();
-      const frame = getComputedStyle(screen);
-      originX = box.left + (parseFloat(frame.borderLeftWidth) || 0);
-      originY = box.top + (parseFloat(frame.borderTopWidth) || 0);
-      limitW = screen.clientWidth;
-      limitH = screen.clientHeight;
+    const trigger = event.currentTarget;
+    const box = this.host.nativeElement.getBoundingClientRect();
+    const anchor = trigger.getBoundingClientRect();
+    const pointer = event instanceof MouseEvent && event.button === 2;
+    const x = (pointer ? event.clientX : anchor.left) - box.left;
+    const y = (pointer ? event.clientY : anchor.bottom) - box.top;
+    this.contextMenu = { ...target, trigger, x, y };
+    if (target.row) void this.selectCommit(target.row);
+    else this.openChange(target.file);
+    requestAnimationFrame(() => {
+      const panel = this.menuPanel?.nativeElement;
+      if (!panel) return;
+      panel.style.left = `${Math.max(0, Math.min(x, box.width - panel.offsetWidth))}px`;
+      panel.style.top = `${Math.max(0, Math.min(y, box.height - panel.offsetHeight))}px`;
+      panel.querySelector<HTMLButtonElement>('button:enabled')?.focus({ preventScroll: true });
+    });
+  }
+
+  menuKey(event: KeyboardEvent): void {
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      event.stopPropagation();
+      this.contextMenu?.trigger.focus({ preventScroll: true });
+      this.closeContextMenu();
+      return;
     }
-    let x = event.clientX + 2 - originX;
-    let y = event.clientY + 2 - originY;
-    x = Math.max(pad, Math.min(x, limitW - width - pad));
-    y = Math.max(pad, Math.min(y, limitH - height - pad));
-    this.contextMenu = { x, y, row, nonce: ++this.menuNonce };
-    void this.selectCommit(row);
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    const items = this.menuPanel!.nativeElement.querySelectorAll<HTMLButtonElement>('button:enabled');
+    const current = Array.prototype.indexOf.call(items, event.target);
+    items[(current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
+  }
+
+  async copyPath(file: ChangedFile): Promise<void> {
+    this.closeContextMenu();
+    try {
+      await navigator.clipboard.writeText(file.path);
+      this.toasts.success('Copied relative path.');
+    } catch {
+      this.toasts.error('Could not copy that path.');
+    }
+  }
+
+  stageFromMenu(file: ChangedFile, stage: boolean): void {
+    this.closeContextMenu();
+    if (this.busy || file.conflict) return;
+    if (stage) void this.stageFiles([file]);
+    else void this.unstageFiles([file]);
+  }
+
+  sideDeleted(file: ChangedFile, side: 'ours' | 'theirs'): boolean {
+    const code = file.conflict;
+    return code === 'DD' || (side === 'ours' ? code === 'DU' || code === 'UA' : code === 'UD' || code === 'AU');
+  }
+
+  confirmFile(file: ChangedFile, choice: ConflictChoice | 'ignore'): void {
+    this.closeContextMenu();
+    if (this.busy) return;
+    const explanation = choice === 'ignore'
+      ? file.unstaged === 'untracked'
+        ? 'Add this exact path to the root .gitignore? The file stays on disk.'
+        : 'Add this exact path to the root .gitignore? Git only ignores untracked files. Tracked changes will still appear in Changes, and staging stays as it is.'
+      : choice === 'edited'
+        ? 'Stage the current working copy, or its deletion, as the resolution?'
+        : this.sideDeleted(file, choice)
+          ? `The ${choice} side deleted this file. Remove the working copy and stage the deletion?`
+          : `Replace the entire file with ${choice} and stage it? Any manual edits to this file will be lost.`;
+    this.pending = { file, choice, explanation };
+    this.confirmation.nativeElement.showModal();
+  }
+
+  applyFile(): void {
+    this.confirmation.nativeElement.close();
+    if (!this.pending || this.busy) return;
+    const { file, choice } = this.pending;
+    const path = this.repo.path;
+    void this.runStaging(() => choice === 'ignore'
+      ? this.repositories.ignore(path, file.path)
+      : this.repositories.resolve(path, file.path, choice), [choice === 'ignore' ? '.gitignore' : file.path], true);
+  }
+
+  async continueOperation(): Promise<void> {
+    const operation = this.changes?.operation;
+    if (!operation || this.busy || this.conflictCount) return;
+    this.busy = 'history';
+    try {
+      const result = await this.repositories.continueOperation(this.repo.path, operation);
+      this.emitRepo(result.repo);
+      this.toasts.success(result.message);
+    } catch (error: unknown) {
+      this.fail(error);
+    } finally {
+      // A later commit in the sequence can stop on a new conflict.
+      await this.loadBranches();
+      await this.reload(false);
+      this.busy = '';
+    }
   }
 
   @HostListener('document:click')
@@ -317,7 +398,7 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
 
   async historyAction(action: HistoryAction): Promise<void> {
     const menu = this.contextMenu;
-    if (!menu || this.busy) return;
+    if (!menu?.row || this.busy) return;
     this.closeContextMenu();
 
     let name: string | undefined;
@@ -342,6 +423,9 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
     } catch (error: unknown) {
       this.fail(error);
       this.sounds.play('error');
+      await this.loadBranches();
+      await this.reload(false);
+      if (this.conflictCount) this.setTab('changes');
     } finally {
       this.busy = '';
     }
@@ -454,6 +538,11 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
       next.focus();
       if (!rows[target].node.dir) this.openRow(kind, target);
     };
+    if (kind === 'changes' && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+      const file = this.changeRows[index].node.entry;
+      if (file) this.openMenu(event, { file });
+      return;
+    }
     switch (event.key) {
       case 'ArrowDown':
         event.preventDefault();
@@ -542,7 +631,7 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
       const listed = await this.repositories.getBranches(path);
       if (path !== this.repo.path) return;
       this.branches = listed.branches;
-      this.workingBranch = listed.current ?? listed.branches[0] ?? '';
+      this.workingBranch = listed.current ?? '';
     } catch (error: unknown) {
       this.fail(error);
     }
@@ -554,12 +643,17 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
     try {
       const changes = await this.repositories.getChanges(path);
       if (path !== this.repo.path) return;
+      if (this.contextMenu?.file) this.closeContextMenu();
       this.changes = changes;
       this.changeTree = buildFileTree(changes.files);
       this.changeRows = flattenFileTree(this.changeTree, this.collapsedChanges);
       this.stageStates = collectStageStates(this.changeTree);
-      this.stagedCount = changes.files.filter((file) => file.staged).length;
-      this.conflictCount = changes.files.filter((file) => file.staged === 'conflict' || file.unstaged === 'conflict').length;
+      this.stagedCount = 0;
+      this.conflictCount = 0;
+      for (const file of changes.files) {
+        if (file.conflict) this.conflictCount++;
+        else if (file.staged) this.stagedCount++;
+      }
       this.syncSummary(changes);
       await this.refreshWorkingDiff();
     } catch (error: unknown) {
@@ -604,19 +698,20 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
     await this.runStaging(() => this.repositories.unstage(this.repo.path, paths), files.map((file) => file.path));
   }
 
-  private async runStaging(action: () => Promise<{ repo: RepoSummary | null }>, paths: string[]): Promise<void> {
+  private async runStaging(action: () => Promise<{ repo: RepoSummary | null; message: string }>, paths: string[], notify = false): Promise<void> {
     const generation = ++this.stageGeneration;
     this.busy = 'stage';
     try {
       const result = await action();
       this.emitRepo(result.repo);
+      if (notify) this.toasts.success(result.message);
       if (generation === this.stageGeneration) this.flashStage(paths);
     } catch (error: unknown) {
       this.fail(error);
     } finally {
+      await this.loadChanges();
       this.busy = '';
     }
-    await this.loadChanges();
   }
 
   /** Drops the class for a frame so a repeat of the same cue restarts its animation. */
@@ -710,7 +805,10 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
       const frame = kind === 'pdf' ? this.sanitizer.bypassSecurityTrustResourceUrl(url) : null;
       return [{ label, url, frame, size: '', missing: false }];
     };
-    const sides = [...side('Before', revisions.before, revisions.beforeFile), ...side('After', revisions.after, target.file)];
+    const sides = [
+      ...side(revisions.before === 'ours' ? 'Ours' : 'Before', revisions.before, revisions.beforeFile),
+      ...side(revisions.after === 'theirs' ? 'Theirs' : 'After', revisions.after, target.file),
+    ];
     return sides.length ? { kind, sides } : null;
   }
 
@@ -728,6 +826,13 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
     }
     const file = this.changedFile(target.file);
     if (!file) return null;
+    if (file.conflict) {
+      return {
+        before: this.sideDeleted(file, 'ours') ? null : 'ours',
+        beforeFile: file.path,
+        after: this.sideDeleted(file, 'theirs') ? null : 'theirs',
+      };
+    }
     if (target.mode === 'staged') {
       return {
         before: file.staged === 'added' || !this.changes?.has_commits ? null : 'HEAD',
@@ -786,6 +891,7 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
 }
 
 function fileStageState(file: ChangedFile): StageState {
+  if (file.conflict) return 'conflict';
   if (!file.staged) return 'none';
   return file.unstaged ? 'some' : 'all';
 }
@@ -804,11 +910,14 @@ function collectStageStates(nodes: readonly FileTreeNode<ChangedFile>[], states 
       continue;
     }
     collectStageStates(node.children, states);
-    const childStates = node.children.map((child) => states.get(child.path));
-    states.set(
-      node.path,
-      childStates.every((state) => state === 'all') ? 'all' : childStates.every((state) => state === 'none') ? 'none' : 'some',
-    );
+    let state: StageState = 'conflict';
+    for (const child of node.children) {
+      const next = states.get(child.path)!;
+      if (next === 'conflict') continue;
+      if (state === 'conflict') state = next;
+      else if (state !== next) { state = 'some'; break; }
+    }
+    states.set(node.path, state);
   }
   return states;
 }

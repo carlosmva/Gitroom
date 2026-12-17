@@ -17,7 +17,7 @@ Alternatives:
 
 **Description** (under 260 characters)
 
-> Gitroom shows every Git repo on your machine: what changed, what's ahead, what's behind. Stage, commit, pull and push with the mouse, see image and PDF diffs, and browse history as a graph. Works with GitHub and Bitbucket Cloud. For macOS and Windows.
+> Gitroom brings your local repos into one retro terminal you control with a mouse. Review image and PDF diffs, resolve conflicts, and track open pull requests on GitHub and Bitbucket Cloud. Git runs locally on macOS and Windows.
 
 **Link:** https://github.com/carlosmva/Gitroom
 **Download:** https://github.com/carlosmva/Gitroom/releases/latest
@@ -26,11 +26,9 @@ Alternatives:
 
 ## Maker comment
 
-Replace the bracketed line with your own story before posting.
-
 > Hi Product Hunt, I'm Carlos, and I made Gitroom.
 >
-> [One or two sentences: what was annoying you about juggling repos, and when you decided to build this.]
+> When you switch projects, two questions come up: “What did I leave unfinished?” and “Which commits haven’t I pushed?” A clean working tree only answers the first one.
 >
 > Gitroom scans your project folders and lists every repo with its branch and what's waiting to be sent or brought in. Open one to stage files or whole folders, read diffs, commit, and look through history as a lane graph. Images and PDFs get a before-and-after preview.
 >
@@ -38,7 +36,7 @@ Replace the bracketed line with your own story before posting.
 >
 > Git runs on your machine through a small Rust helper that listens on localhost by default. GitHub sign-in uses the GitHub CLI, and Bitbucket Cloud uses a scoped API token. Pulls are fast-forward only, so a pull never creates a surprise merge.
 >
-> There is also an MCP server in the repo, so an AI client can check, pull and push your repos. It needs Node and a manual setup step.
+> I used Astra 6.3 as a coding assistant for the final polish, including the changed-file menu, conflict resolution and PR tracker. Gitroom itself doesn't require AI. If you want to ask an assistant which repos need attention, there’s an optional MCP server in the repo.
 >
 > I'd love to know: how many repos do you have on your machine, and what do you use to keep track of them?
 
@@ -71,9 +69,9 @@ Thumbnail: `thumbnail-240.png`. Video: upload `docs/video/gitroom-demo.mp4` to Y
 - [ ] Replace the README screenshots that show private repo names.
 - [ ] Choose a license, or decide to stay source-available.
 - [ ] Add a GitHub repo description and topics.
-- [ ] Replace the v1.1.0 release notes, which currently say only "new theme".
+- [ ] Publish v1.2.0 release notes covering file actions, conflict resolution, the PR tracker and monitor controls.
 - [ ] Install the Windows build on a clean PC and note any SmartScreen warning.
-- [ ] Write the personal line in the maker comment.
+- [ ] Review the maker comment and refresh the gallery for the new workflows.
 - [ ] Connect Product Hunt and pick a date.
 
 ## Launch day

@@ -57,7 +57,7 @@ npm run release        # build, sign, notarize, staple, and check with Gatekeepe
 npm run release:check  # same build, ad-hoc signed and not notarized, to test the pipeline
 ```
 
-The DMG lands in `src-tauri/target/universal-apple-darwin/release/bundle/dmg/`. Publish it with `gh release create v1.1.0 <path-to-dmg>`.
+The DMG lands in `src-tauri/target/universal-apple-darwin/release/bundle/dmg/`. Publish the notarized build with `gh release create v1.2.0 <path-to-dmg>`.
 
 No Apple secret is read from the environment or stored in the repo: the script finds the certificate in your keychain and `notarytool` reads the Keychain profile. `.gitignore` blocks certificates, keys, and provisioning profiles.
 

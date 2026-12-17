@@ -1,0 +1,35 @@
+<header class="list-head">
+  <strong>Open pull requests</strong>
+  @if (result; as list) {
+    <a [href]="list.url" target="_blank" rel="noreferrer">{{ list.repository }} · {{ list.provider === 'github' ? 'GitHub' : 'Bitbucket' }} ↗</a>
+  }
+  <button type="button" [disabled]="loading" (click)="refresh()">Refresh PRs</button>
+</header>
+@if (loading) {
+  <p class="empty" role="status">Checking origin for open pull requests…</p>
+} @else if (error) {
+  <p class="empty" role="alert">{{ error }}</p>
+} @else if (result; as list) {
+  @if (!list.items.length) {
+    <p class="empty">No open pull requests for {{ list.repository }}.</p>
+  } @else {
+    @let rows = visible;
+    <div class="pr-filter">
+      <input type="search" aria-label="Filter pull requests" placeholder="Title, number, author or branch" [(ngModel)]="query">
+      <span class="count">{{ rows.length }} of {{ list.items.length }}</span>
+    </div>
+    @if (list.truncated) { <p class="detail-note">More pull requests are available on the provider’s site.</p> }
+    <div class="pr-list">
+      @for (pr of rows; track pr.number) {
+        <article class="pr-row">
+          <a [href]="pr.url" target="_blank" rel="noreferrer">#{{ pr.number }} · {{ pr.title }} ↗</a>
+          <strong>{{ pr.draft ? 'Draft' : 'Open' }}</strong>
+          <span>{{ pr.author }} · {{ pr.source }} → {{ pr.target }}</span>
+          <time [attr.datetime]="pr.updated" [title]="pr.updated">Updated {{ pr.updated | date:'mediumDate' }}</time>
+        </article>
+      } @empty {
+        <p class="empty">No matching pull requests. <button type="button" (click)="query = ''">Clear search</button></p>
+      }
+    </div>
+  }
+}

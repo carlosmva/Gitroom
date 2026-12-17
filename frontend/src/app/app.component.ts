@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { AfterViewInit, Component, ElementRef, HostListener, OnDestroy, ViewChild, inject } from '@angular/core';
+import { Component, ElementRef, HostListener, OnDestroy, ViewChild, inject } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { open } from '@tauri-apps/plugin-dialog';
 import { AuthStatus, GitProtocol, Provider, RemoteRepo, RepoSummary, RepositoryService } from './repository.service';
@@ -15,15 +15,12 @@ import { ACCENTS, Accent, readAccent, saveAccent } from './accent';
 
 const HELPER_MISMATCH = 'The running Gitroom helper does not match this app. Quit all Gitroom copies and restart the updated app or scripts/dev.sh.';
 
-/** A light rim bow. Same curve as Lenses Magnifier, well under the low preset. */
-const EDGE_WARP = 8;
-const EDGE_WARP_MAX_K = 0.0875;
-
-function edgeWarpK(strength: number): number {
-  const s = Math.max(0, Math.min(100, strength));
-  const fraction = s === 0 ? 0 : s <= 50 ? s / 75 : 2 / 3 + (s - 50) / 150;
-  return fraction * EDGE_WARP_MAX_K;
-}
+const FRAME_COLORS = [
+  { id: 'silver', label: 'Silver' },
+  { id: 'white', label: 'Warm white' },
+  { id: 'black', label: 'Black' },
+] as const;
+type FrameColor = typeof FRAME_COLORS[number]['id'];
 
 @Component({
   selector: 'grm-root',
@@ -31,13 +28,16 @@ function edgeWarpK(strength: number): number {
   imports: [CommonModule, FormsModule, DisplayPathPipe, ToastStackComponent, RepoDetailComponent, TooltipLayerComponent],
   templateUrl: './app.component.html',
 })
-export class AppComponent implements AfterViewInit, OnDestroy {
+export class AppComponent implements OnDestroy {
   private readonly repositories = inject(RepositoryService);
   private readonly sounds = inject(UiSoundsService);
   private readonly toasts = inject(ToastService);
 
   @ViewChild('stage', { static: true }) private stagePane?: ElementRef<HTMLElement>;
   @ViewChild('folderInput') private folderInput?: ElementRef<HTMLInputElement>;
+  @ViewChild('back') private backButton?: ElementRef<HTMLButtonElement>;
+  private repoOpener?: HTMLButtonElement;
+  readonly desktop = '__TAURI_INTERNALS__' in globalThis;
 
   roots: string[] = [];
   platform = '';
@@ -83,103 +83,32 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   refreshPulse = false;
   private refreshGeneration = 0;
   private refreshTimer: number | null = null;
-  private warpObserver?: ResizeObserver;
-  private warpSize = '';
+
   async ngOnInit(): Promise<void> {
+    const frame = readPreference('frame');
+    this.frameColor = FRAME_COLORS.find(option => option.id === frame)?.id ?? 'silver';
     this.parkedPaths = this.loadParking();
     await this.refresh();
   }
 
-  ngAfterViewInit(): void {
-    this.mountEdgeWarp();
-  }
-
   ngOnDestroy(): void {
     this.stopLoginWatch();
-    this.warpObserver?.disconnect();
     this.refreshGeneration += 1;
     if (this.refreshTimer) window.clearTimeout(this.refreshTimer);
   }
 
-  /** Barrel map for the rim only, rebuilt when the glass changes size. */
-  private mountEdgeWarp(): void {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const screen = document.querySelector('.crt-bezel');
-    if (!screen) return;
-    const paint = () => this.paintEdgeWarp(screen);
-    this.warpObserver = new ResizeObserver(paint);
-    this.warpObserver.observe(screen);
-    paint();
-  }
-
-  private paintEdgeWarp(screen: Element): void {
-    const glass = screen as HTMLElement;
-    const w = Math.max(2, Math.round(glass.clientWidth));
-    const h = Math.max(2, Math.round(glass.clientHeight));
-    const dpr = Math.min(3, Math.max(1, window.devicePixelRatio || 1));
-    const size = `${w}x${h}@${dpr}`;
-    if (size === this.warpSize) return;
-    this.warpSize = size;
-    const k = edgeWarpK(EDGE_WARP);
-    const halfX = w / 2;
-    const halfY = h / 2;
-    const reach = k * 2 * Math.max(halfX, halfY);
-    const scale = 2 * reach + 4;
-    // Stay inside the screen padding so panels, type, and rules are never sampled.
-    const band = 18;
-    const solid = 7;
-    const mw = Math.max(2, Math.round(w * dpr));
-    const mh = Math.max(2, Math.round(h * dpr));
-    const canvas = document.createElement('canvas');
-    canvas.width = mw;
-    canvas.height = mh;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    const image = ctx.createImageData(mw, mh);
-    const data = image.data;
-    for (let y = 0; y < mh; y++) {
-      const py = (y + 0.5) / dpr;
-      const uy = py - halfY;
-      for (let x = 0; x < mw; x++) {
-        const px = (x + 0.5) / dpr;
-        const ux = px - halfX;
-        const dist = Math.min(px, py, w - px, h - py);
-        let edge = 0;
-        if (dist <= solid) edge = 1;
-        else if (dist < band) {
-          const t = (band - dist) / (band - solid);
-          edge = t * t * (3 - 2 * t);
-        }
-        const r2 = Math.min(2, (ux / halfX) ** 2 + (uy / halfY) ** 2);
-        const dx = ux * k * r2 * edge;
-        const dy = uy * k * r2 * edge;
-        const o = (y * mw + x) * 4;
-        data[o] = Math.round((0.5 + dx / scale) * 255);
-        data[o + 1] = Math.round((0.5 + dy / scale) * 255);
-        data[o + 2] = 128;
-        data[o + 3] = 255;
-      }
-    }
-    ctx.putImageData(image, 0, 0);
-    const map = document.getElementById('crt-map');
-    const disp = document.getElementById('crt-disp');
-    if (!map || !disp) return;
-    map.setAttribute('href', canvas.toDataURL('image/png'));
-    map.setAttribute('x', '0');
-    map.setAttribute('y', '0');
-    map.setAttribute('width', String(w));
-    map.setAttribute('height', String(h));
-    disp.setAttribute('scale', scale.toFixed(2));
-  }
-
   @HostListener('document:keydown.escape', ['$event'])
   onEscape(event: KeyboardEvent): void {
+    if (this.standby) {
+      this.standby = false;
+      return;
+    }
     if (this.settingsOpen) {
       this.closeSettings();
       return;
     }
     // Escape inside a field belongs to the field (clearing a search, leaving a message box), not to navigation.
-    if (event.target instanceof Element && event.target.closest('input, textarea, select')) return;
+    if (event.target instanceof Element && event.target.closest('input, textarea, select, dialog, [role="menu"]')) return;
     if (this.selectedRepo) this.closeRepo();
   }
 
@@ -205,8 +134,8 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   get platformName(): string {
     switch (this.platform) {
       case 'macos': return 'Mac';
-      case 'windows': return 'Windows';
-      case 'linux': return 'Linux';
+      case 'windows': return 'Windows PC';
+      case 'linux': return 'Linux computer';
       default: return 'computer';
     }
   }
@@ -284,8 +213,24 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     if (value && !wasOn) this.sounds.play('toggle');
   }
 
+  readonly frameColors = FRAME_COLORS;
+  frameColor: FrameColor = 'silver';
+
+  pickFrame(color: FrameColor): void {
+    this.frameColor = color;
+    savePreference('frame', color);
+    this.sounds.play('select');
+  }
+
   readonly accents = ACCENTS;
   accent: Accent = readAccent();
+  brightness = 100;
+  standby = false;
+
+  cycleAccent(direction: -1 | 1): void {
+    const index = this.accents.findIndex(option => option.id === this.accent);
+    this.pickAccent(this.accents[(index + direction + this.accents.length) % this.accents.length].id);
+  }
 
   pickAccent(accent: Accent): void {
     this.accent = accent;
@@ -472,7 +417,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     this.localError = '';
     this.selectedRoot = this.selectedRoot.trim();
     if (!this.selectedRoot) {
-      this.toasts.error('Type a folder path, or press Choose.');
+      this.toasts.error('Enter a folder path first.');
       this.localRepos = [];
       return;
     }
@@ -590,29 +535,32 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     return this.selectedRepo ? this.localRepos.find((repo) => repo.path === this.selectedRepo) : undefined;
   }
 
-  selectRepo(repo: RepoSummary): void {
+  selectRepo(repo: RepoSummary, opener: HTMLButtonElement): void {
     if (this.selectedRepo === repo.path) return;
     this.rememberRepoUse(repo.path);
     this.sounds.play('select');
     this.listScroll = this.stagePane?.nativeElement.scrollTop ?? 0;
     this.selectedRepo = repo.path;
+    this.repoOpener = opener;
+    requestAnimationFrame(() => this.backButton?.nativeElement.focus());
   }
 
   closeRepo(): void {
     this.sounds.play('back');
     this.selectedRepo = '';
-    // The list was display:none while the repo was open; put it back where the user left it.
+    const opener = this.repoOpener;
+    this.repoOpener = undefined;
     requestAnimationFrame(() => {
       if (this.stagePane) this.stagePane.nativeElement.scrollTop = this.listScroll;
+      // Recency sorting may have moved the opener to the top of the list.
+      opener?.focus({ preventScroll: true });
+      if (opener?.matches(':focus-visible')) opener.scrollIntoView({ block: 'nearest' });
     });
   }
 
   get activeLocalRepos(): RepoSummary[] {
     const active = this.localRepos.filter((repo) => !this.parkedPaths.has(repo.path));
-    return active
-      .map((repo, index) => ({ repo, index }))
-      .sort((a, b) => (this.repoLastUsed[b.repo.path] ?? 0) - (this.repoLastUsed[a.repo.path] ?? 0) || a.index - b.index)
-      .map(({ repo }) => repo);
+    return active.sort((a, b) => (this.repoLastUsed[b.path] ?? 0) - (this.repoLastUsed[a.path] ?? 0));
   }
 
   get parkedRepos(): RepoSummary[] {
@@ -627,20 +575,10 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     );
   }
 
-  get visibleLocalRepos(): RepoSummary[] {
+  filterRepos(repos: RepoSummary[]): RepoSummary[] {
     const query = this.workspaceQuery.trim().toLowerCase();
-    const active = this.activeLocalRepos;
-    if (!query) return active;
-    return active.filter((repo) =>
-      repo.name.toLowerCase().includes(query) || repo.path.toLowerCase().includes(query),
-    );
-  }
-
-  get visibleParkedRepos(): RepoSummary[] {
-    const query = this.workspaceQuery.trim().toLowerCase();
-    const parked = this.parkedRepos;
-    if (!query) return parked;
-    return parked.filter((repo) =>
+    if (!query) return repos;
+    return repos.filter((repo) =>
       repo.name.toLowerCase().includes(query) || repo.path.toLowerCase().includes(query),
     );
   }
@@ -718,8 +656,8 @@ export class AppComponent implements AfterViewInit, OnDestroy {
 
   actionLabel(action: 'fetch' | 'pull' | 'push'): string {
     if (action === 'fetch') return 'Checked for new work.';
-    if (action === 'pull') return `Brought the new work onto this ${this.platformName}.`;
-    return 'Sent your work to the remote.';
+    if (action === 'pull') return 'Local branch is up to date.';
+    return 'Push complete.';
   }
 
   replaceRepo(updated: RepoSummary): void {

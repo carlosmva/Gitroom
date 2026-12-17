@@ -1,21 +1,28 @@
 # Gitroom
 
-Gitroom is a local-first Git repository manager for GitHub and Bitbucket Cloud. Angular provides the desktop UI, and a small Rust service runs Git locally. GitHub uses your existing GitHub CLI session. Bitbucket Cloud uses a scoped API token for browsing and creating repositories.
+Gitroom is a local-first Git desktop app for GitHub and Bitbucket Cloud. See which projects need attention, review diffs, resolve conflicts and track open pull requests without leaving the repo view. The terminal-style controls are buttons. Git runs on your machine.
 
 [![Gitroom demo: checking and bringing in work, staging a folder, line diffs, an image before and after, committing, the history graph, parking a repo, and the five phosphor colors](docs/video/gitroom-demo.webp)](docs/video/gitroom-demo.mp4)
 
 [Watch the full demo in 1920 × 1200 (MP4, 1 min 32 s).](docs/video/gitroom-demo.mp4) It is recorded against throwaway repos by [`scripts/demo-video`](scripts/demo-video/record.mjs), so it can be re-recorded after the interface changes.
 
-![Gitroom's home screen: local repos with their branch, save state, and Check, Bring in, Send, and Park commands](docs/screenshots/home.webp)
+![Gitroom’s home screen with local branches and working tree status](docs/screenshots/home.webp)
+
+## First run
+
+Install Git, open Gitroom and choose the folder that holds your projects. No sign-in is needed to review local changes. Click a repo or press Enter on its name. Press Esc outside a field to go back.
+
+**Clean** means there are no uncommitted changes. It doesn't mean the remote is up to date. **Check** fetches remote updates, **Bring in** pulls only when Git can fast-forward, and **Send** pushes commits, never loose edits.
 
 ## What it manages
 
-- Scans configured local workspace roots for repositories (two directory levels deep).
+- Scans the selected folder and up to four levels of subfolders for repositories.
 - Shows branch, clean/dirty state, changed-file count, and how far each branch is ahead of or behind its upstream.
 - Stages files or whole folders, commits, and commits-and-pushes from a dedicated repo view.
 - Shows line diffs for working changes and past commits, and before/after previews for images and PDFs.
 - Draws branch history as a lane graph with merges, tags, and remote branches.
-- Uses a CRT terminal interface: every action is a clickable `[command]`, built for the mouse. **Settings → Appearance** switches the phosphor between amber, green, cyan, magenta, and white.
+- In **Settings → Appearance**, choose a Silver, Warm white or Black frame. Gitroom remembers the frame separately from the screen phosphor.
+- Drag the top frame to move the desktop window. The menu button below the screen opens Appearance or closes Settings from any section. The other controls adjust brightness, cycle phosphor colors, boost brightness and reset the display. The power button puts the display in standby without closing your repo. Press it again or use Esc to wake it.
 - Orders active local repositories by most recently opened and keeps parked repositories separate.
 - Filters remote repositories from the left sidebar by owner, name, or description.
 - Runs `git fetch`, fast-forward-only `git pull`, and `git push` without a shell.
@@ -23,7 +30,19 @@ Gitroom is a local-first Git repository manager for GitHub and Bitbucket Cloud. 
 - Lists and clones GitHub repos and Bitbucket workspace repos. You can also copy a Bitbucket repo by SSH or HTTPS URL without connecting the API.
 - Creates private or public repositories (also internal on GitHub), optionally with an initial push from a local Git repository.
 
-The API binds to `127.0.0.1` by default and rejects paths outside `GIT_MANAGER_ROOTS`. This is intended for a single-user desktop app, not a network-facing deployment.
+The API binds to `127.0.0.1` by default. `GIT_MANAGER_ROOTS` sets the initial folders. Selecting a new folder in the app or via MCP adds it to the helper’s allowed roots for this session. This is a single-user desktop app, not a network service.
+
+## Working with a repo
+
+- **Changes:** Right-click a file or press Shift+F10 on its row to view the diff, copy its relative path, stage or unstage. **Add to .gitignore** adds the exact path to the root `.gitignore` without changing the file or staging. Git hides untracked files only. Tracked files still appear in Changes. Review and commit `.gitignore` to share the rule.
+- **Conflicts:** Open a file marked `!`. Choose **Use ours** (Git stage 2) or **Use theirs** (stage 3) to replace the entire file and stage it. A deleted side removes the file. During rebase, ours is the rebased history so far, theirs is the commit being replayed. To combine both versions, edit the file in your editor, remove the conflict markers and choose **Mark resolved**. Bulk staging skips conflicts. Review the staged result, then continue the merge, rebase or cherry-pick with Git's prepared message.
+- **Pull requests:** The tab reads open PRs from the repo’s `origin`, independently of the sidebar provider. Filter by number, title, author or branch. Use **Refresh PRs** to update or follow a link to review on the provider. The tracker doesn't create or merge PRs.
+
+## How Astra 6.3 is used
+
+Astra 6.3 was used as a coding assistant for this release: to trace how Git status reaches the dashboard, separate uncommitted changes from commits ready to push, and implement the file menu, conflict workflow and PR tracker. It isn't bundled with Gitroom. The Angular UI calls a local Rust helper, not a model, to run Git.
+
+For optional AI-assisted repo checks, connect an MCP client to the [Gitroom MCP server](mcp/README.md). You choose the model in that client. The setup guide includes a read-only example and explains which data can leave your machine.
 
 ## Screenshots
 
@@ -46,7 +65,7 @@ The screenshots show the complete desktop surface, including the monitor bezel, 
 
 ### Bitbucket Cloud
 
-1. In **Settings → Bitbucket**, enter your Atlassian email and a [scoped Bitbucket API token](https://support.atlassian.com/bitbucket-cloud/docs/create-an-api-token/). Grant `read:workspace:bitbucket` and `read:repository:bitbucket`. Add `admin:repository:bitbucket` to create repos. Gitroom uses secure platform storage where available; otherwise the token lasts only for the helper session. Signing out removes it from Gitroom, not from Atlassian.
+1. In **Settings → Bitbucket**, enter your Atlassian email and a [scoped Bitbucket API token](https://support.atlassian.com/bitbucket-cloud/docs/create-an-api-token/). Grant `read:workspace:bitbucket` and `read:repository:bitbucket`. Add `read:pullrequest:bitbucket` for the PR tracker and `admin:repository:bitbucket` to create repos. Gitroom uses secure platform storage where available; otherwise the token lasts only for the helper session. Signing out removes it from Gitroom, not from Atlassian.
 2. Choose **Bitbucket** and a workspace in the sidebar. **Copy here** and **Send** use Git, not the sidebar token. Configure a Bitbucket SSH key (default) or choose HTTPS and [configure Git credentials](https://support.atlassian.com/bitbucket-cloud/docs/using-api-tokens/). Do not put tokens in clone URLs. Switching providers does not change existing remotes.
 3. To publish, enter a repo slug in the selected workspace. **Extra choices** lets you choose visibility, a project key (otherwise Bitbucket uses the oldest project), and a local Git folder without `origin`. Uncheck **Push current branch** to add the remote without pushing.
 
@@ -57,14 +76,13 @@ This integration targets `bitbucket.org`, not self-hosted Bitbucket Data Center.
 From the repo root:
 
 ```bash
+npm ci --prefix frontend
 ./scripts/dev.sh
 ```
 
 That starts the Rust helper and the page together. Open the URL it prints (http://127.0.0.1:4200, or 4317 if 4200 is busy). Press Ctrl+C in that terminal to stop both. Quit the desktop app before running the development server; each starts its own helper on `127.0.0.1:8787`.
 
 If `GIT_MANAGER_ROOTS` is unset, Gitroom looks in `Developer`, `Projects`, `repos`, `src`, `code`, and `Documents` under your home folder. Locked system folders such as Trash are skipped. Set `GIT_MANAGER_BIND` to change the listen address.
-
-Gitroom includes a Model Context Protocol server at `mcp/server.mjs`. It speaks MCP over standard input and output, so any client can run it. See `mcp/README.md`. Settings in the app has the same steps.
 
 ## Build a self-contained web surface
 
@@ -113,7 +131,9 @@ The UI talks to the Rust helper over a small JSON API on `127.0.0.1:8787`:
 | Repos | `GET /api/local-repos?root=…`, `POST /api/local-repos/clone`, `POST /api/local-repos/action` (fetch, pull, push) |
 | Branches and history | `GET /api/local-repos/branches`, `POST /api/local-repos/branch`, `GET /api/local-repos/history`, `GET /api/local-repos/tree` |
 | Changes and commits | `GET /api/local-repos/changes`, `POST /api/local-repos/stage`, `POST /api/local-repos/unstage`, `POST /api/local-repos/commit`, `GET /api/local-repos/commit` (a commit's files) |
+| File actions | `POST /api/local-repos/ignore` (`path`, `file`), `/api/local-repos/resolve` (also `choice`: `ours`, `theirs`, `edited`), `/api/local-repos/continue` (`path`, `operation`) |
+| Pull requests | `GET /api/local-repos/pull-requests?path=…` (open PRs for `origin`) |
 | Diffs and previews | `GET /api/local-repos/diff`, `GET /api/local-repos/blob` (image or PDF bytes at a revision) |
 | Remote repos | `GET /api/remote-repos`, `POST /api/remote-repos` (GitHub by default). For Bitbucket list with `?provider=bitbucket&workspace=slug`; create with `provider: "bitbucket"`, `name: "workspace/repo"` and `visibility: "private"` or `"public"`. |
 
-Every path must sit inside `GIT_MANAGER_ROOTS`. The JSON boundary keeps the Rust service replaceable by an Xcode-hosted process or a Swift bridge without coupling the Angular UI to shell commands.
+Repository actions require a path inside a workspace known to the helper.

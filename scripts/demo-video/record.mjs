@@ -243,7 +243,7 @@ await hideCard();
 await sleep(500);
 
 // 1. Overview
-await caption('Every repo in a folder, at a glance', 'Branch, upstream, and how much is waiting to send.');
+await caption('Every repo in a folder, at a glance', 'See the branch, upstream and uncommitted changes.');
 await point('.repo-row', 'aurora-api', null, 800);
 await sleep(500);
 await point('.repo-row', 'notes-cli', null, 600);
