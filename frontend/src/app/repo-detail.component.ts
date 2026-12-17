@@ -1,4 +1,4 @@
-import { Component, EventEmitter, HostListener, Input, OnChanges, OnDestroy, Output, SimpleChanges, inject } from '@angular/core';
+import { Component, ElementRef, EventEmitter, HostListener, Input, OnChanges, OnDestroy, Output, SimpleChanges, inject } from '@angular/core';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { FormsModule } from '@angular/forms';
 import { errorMessage } from './errors';
@@ -77,6 +77,7 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
   private readonly repositories = inject(RepositoryService);
   private readonly toasts = inject(ToastService);
   private readonly sounds = inject(UiSoundsService);
+  private readonly host = inject(ElementRef<HTMLElement>);
 
   @Input({ required: true }) repo!: RepoSummary;
   /** Fresh summary after this panel changed the repo; the parent swaps it into its list. */
@@ -266,9 +267,11 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
   openCommitMenu(event: MouseEvent, row: LaidCommit): void {
     event.preventDefault();
     event.stopPropagation();
+    const bounds = this.host.nativeElement.getBoundingClientRect();
     this.contextMenu = {
-      x: Math.max(8, Math.min(event.clientX, window.innerWidth - 260)),
-      y: Math.max(8, Math.min(event.clientY, window.innerHeight - 210)),
+      // repo-detail has backdrop-filter, so it is the fixed-position containing block.
+      x: Math.max(8, Math.min(event.clientX - bounds.left, bounds.width - 260)),
+      y: Math.max(8, Math.min(event.clientY - bounds.top, bounds.height - 210)),
       row,
     };
     void this.selectCommit(row);
