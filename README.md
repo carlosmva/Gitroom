@@ -2,6 +2,10 @@
 
 Gitroom is a local-first Git repository manager for GitHub and Bitbucket Cloud. Angular provides the desktop UI, and a small Rust service runs Git locally. GitHub uses your existing GitHub CLI session. Bitbucket Cloud uses a scoped API token for browsing and creating repositories.
 
+[![Gitroom demo: checking and bringing in work, staging a folder, line diffs, an image before and after, committing, the history graph, parking a repo, and the five phosphor colors](docs/video/gitroom-demo.webp)](docs/video/gitroom-demo.mp4)
+
+[Watch the full demo in 1920 × 1200 (MP4, 1 min 32 s).](docs/video/gitroom-demo.mp4) It is recorded against throwaway repos by [`scripts/demo-video`](scripts/demo-video/record.mjs), so it can be re-recorded after the interface changes.
+
 ![Gitroom's home screen: local repos with their branch and save state, the GitHub sidebar on the left](docs/screenshots/home.webp)
 
 ## What it manages
@@ -11,6 +15,9 @@ Gitroom is a local-first Git repository manager for GitHub and Bitbucket Cloud. 
 - Stages files or whole folders, commits, and commits-and-pushes from a dedicated repo view.
 - Shows line diffs for working changes and past commits, and before/after previews for images and PDFs.
 - Draws branch history as a lane graph with merges, tags, and remote branches.
+- Uses a CRT terminal interface: every action is a clickable `[command]`, built for the mouse. **Settings → Appearance** switches the phosphor between amber, green, cyan, magenta, and white.
+- Orders active local repositories by most recently opened and keeps parked repositories separate.
+- Filters remote repositories from the left sidebar by owner, name, or description.
 - Runs `git fetch`, fast-forward-only `git pull`, and `git push` without a shell.
 - Switches between GitHub and Bitbucket Cloud without signing out of either.
 - Lists and clones GitHub repos and Bitbucket workspace repos. You can also copy a Bitbucket repo by SSH or HTTPS URL without connecting the API.
