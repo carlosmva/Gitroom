@@ -30,12 +30,6 @@ The screenshots show the complete desktop surface, including the monitor bezel, 
 
 ![History tab: the complete CRT monitor frame around branch lanes, commit details, changed files, and the diff](docs/screenshots/history.webp)
 
-**Demo video.** Click the preview to play the complete Gitroom desktop walkthrough.
-
-[![Gitroom demo video](docs/video/gitroom-demo.webp)](docs/video/gitroom-demo.mp4)
-
-[Play or download the Gitroom demo video](docs/video/gitroom-demo.mp4).
-
 ## Requirements
 
 - Rust toolchain (`cargo`, Rust 1.94+ recommended)
