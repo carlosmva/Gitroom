@@ -35,6 +35,25 @@ npm run build:windows
 The command builds the Windows Rust sidecar and produces both a per-user NSIS installer (`.exe`) and an MSI installer under `src-tauri/target/<target-triple>/release/bundle/`.
 Use `npm run build:windows:nsis` or `npm run build:windows:msi` to build only one format. The default WebView2 bootstrapper downloads WebView2 during installation when it is missing.
 
+## Microsoft Store (MSIX)
+
+Build the unsigned Store package with:
+
+```powershell
+npm run build:windows:msix
+```
+
+This creates `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msix/Gitroom_1.3.0.0_x64.msix`. The package uses the same publisher identity and company metadata as Lenses Magnifier:
+
+- Publisher: `CN=0BFC41EB-C76C-4084-AAE5-EE253FFACB27`
+- Publisher display name: `Northeastern Software Services LLC`
+
+Upload the `.msix` to the reserved Gitroom MSIX product in Partner Center. Do not sign it locally; Microsoft signs Store-distributed MSIX packages after certification. The `Identity Name` must match the value reserved for Gitroom in Partner Center; override it when needed:
+
+```powershell
+.\scripts\package-msix.ps1 -Version 1.3.0.0 -IdentityName NortheasternSoftwareServi.Gitroom
+```
+
 ## Release for direct download
 
 Gitroom ships outside the Mac App Store as a universal DMG signed with a Developer ID and notarized by Apple, so it opens without Gatekeeper warnings. The bundle identifier is `com.northeasternsoftware.gitroom`.

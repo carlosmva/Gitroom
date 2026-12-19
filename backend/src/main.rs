@@ -325,7 +325,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 async fn config(State(state): State<AppState>) -> Json<ConfigResponse> {
     let roots = root_snapshot(&state.roots);
     Json(ConfigResponse {
-        roots: roots.iter().map(|root| root.display().to_string()).collect(),
+        roots: roots.iter().map(|root| api_path(root)).collect(),
         platform: env::consts::OS,
     })
 }
@@ -613,7 +613,8 @@ async fn clone_repo(
         return Err(ApiError::bad_request("Clone destination already exists"));
     }
 
-    let destination_arg = destination.to_string_lossy();
+    // Git for Windows rejects the \\?\ prefix that canonicalize() adds.
+    let destination_arg = api_path(&destination);
     let bitbucket_url = bitbucket::clone_url(&request)?;
     let (command, output) = if let Some(url) = &bitbucket_url {
         ("git clone", run_command("git", &["clone", "--", url, &destination_arg], None).await?)
@@ -1589,7 +1590,7 @@ async fn create_remote_repo(
     }
     if let Some(source) = request.source.filter(|value| !value.trim().is_empty()) {
         let path = validate_existing_path(&source, &root_snapshot(&state.roots))?;
-        args.extend(["--source".to_string(), path.display().to_string(), "--remote".to_string(), "origin".to_string()]);
+        args.extend(["--source".to_string(), api_path(&path), "--remote".to_string(), "origin".to_string()]);
         if request.push.unwrap_or(true) {
             args.push("--push".to_string());
         }
@@ -1676,7 +1677,7 @@ async fn repo_summary(path: &Path) -> Result<RepoSummary, ApiError> {
     let branch = lines.next().and_then(|line| line.strip_prefix("## ")).map(ToString::to_string);
     let changed_files = lines.filter(|line| !line.trim().is_empty()).count();
     Ok(RepoSummary {
-        path: path.display().to_string(),
+        path: api_path(path),
         name: path.file_name().and_then(|name| name.to_str()).unwrap_or("repository").to_string(),
         branch,
         clean: changed_files == 0,
@@ -1780,6 +1781,28 @@ fn is_allowed(path: &Path, roots: &[PathBuf]) -> bool {
     roots.iter().any(|root| path.starts_with(root))
 }
 
+/// Paths passed to Git, gh, and the UI. Windows canonicalize() returns `\\?\C:\...`,
+/// and Git then fails with "could not create work tree dir ... Invalid argument".
+fn git_path(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let text = path.to_string_lossy();
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            if rest.as_bytes().get(1) == Some(&b':') {
+                return PathBuf::from(rest);
+            }
+        }
+    }
+    path.to_path_buf()
+}
+
+fn api_path(path: &Path) -> String {
+    git_path(path).display().to_string()
+}
+
 fn is_denied(error: &std::io::Error) -> bool {
     error.kind() == std::io::ErrorKind::PermissionDenied
         || matches!(error.raw_os_error(), Some(1 | 13))
@@ -1838,7 +1861,7 @@ async fn run_command_owned(program: &str, args: &[String], cwd: Option<&Path>) -
     command.stdin(Stdio::null());
     command.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
     if let Some(cwd) = cwd {
-        command.current_dir(cwd);
+        command.current_dir(git_path(cwd));
     }
     let output = command.output().await.map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -1858,7 +1881,7 @@ async fn run_command_owned(program: &str, args: &[String], cwd: Option<&Path>) -
 async fn run_git_bytes(path: &Path, args: &[&str]) -> Result<(bool, Vec<u8>, String), ApiError> {
     let output = Command::new("git")
         .args(args)
-        .current_dir(path)
+        .current_dir(git_path(path))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1875,5 +1898,24 @@ trait EmptyFallback {
 impl EmptyFallback for String {
     fn if_empty_then(self, fallback: &str) -> String {
         if self.trim().is_empty() { fallback.to_string() } else { self }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn git_paths_drop_windows_verbatim_prefixes() {
+        #[cfg(windows)]
+        {
+            assert_eq!(git_path(Path::new(r"\\?\C:\Users\me\Documents\CursorShake")), PathBuf::from(r"C:\Users\me\Documents\CursorShake"));
+            assert_eq!(git_path(Path::new(r"\\?\UNC\server\share\repo")), PathBuf::from(r"\\server\share\repo"));
+            assert_eq!(git_path(Path::new(r"C:\Users\me\Documents\CursorShake")), PathBuf::from(r"C:\Users\me\Documents\CursorShake"));
+        }
+        #[cfg(not(windows))]
+        {
+            assert_eq!(git_path(Path::new("/tmp/repo")), PathBuf::from("/tmp/repo"));
+        }
     }
 }

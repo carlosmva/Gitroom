@@ -2,7 +2,7 @@
 
 Gitroom is a local-first Git desktop app for GitHub and Bitbucket Cloud. See which projects need attention, review diffs, resolve conflicts and track open pull requests without leaving the repo view. The terminal-style controls are buttons. Git runs on your machine.
 
-[![Gitroom demo: checking and bringing in work, staging a folder, line diffs, an image before and after, committing, the history graph, parking a repo, and the five phosphor colors](docs/video/gitroom-demo.webp)](docs/video/gitroom-demo.mp4)
+[![Gitroom demo: local-first Git workflow in a 90s CRT interface](docs/video/gitroom-demo-thumbnail.webp)](docs/video/gitroom-demo.mp4)
 
 [Watch the full demo in 1920 × 1200 (MP4, 1 min 32 s).](docs/video/gitroom-demo.mp4) It is recorded against throwaway repos by [`scripts/demo-video`](scripts/demo-video/record.mjs), so it can be re-recorded after the interface changes.
 

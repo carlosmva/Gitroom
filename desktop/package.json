@@ -1,6 +1,6 @@
 {
   "name": "gitroom-desktop",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "scripts": {
     "tauri": "tauri",
@@ -12,7 +12,8 @@
     "release:check": "./scripts/release-macos.sh --unsigned",
     "build:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release-windows.ps1",
     "build:windows:nsis": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release-windows.ps1 -Bundles nsis",
-    "build:windows:msi": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release-windows.ps1 -Bundles msi"
+    "build:windows:msi": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release-windows.ps1 -Bundles msi",
+    "build:windows:msix": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-msix.ps1"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.9.0"

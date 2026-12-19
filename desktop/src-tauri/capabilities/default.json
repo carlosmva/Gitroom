@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Default Gitroom desktop permissions",
   "windows": ["main"],
-  "permissions": ["core:default", "core:window:allow-start-dragging", "dialog:default", "shell:allow-spawn"]
+  "permissions": ["core:default", "core:window:allow-start-dragging", "dialog:default", "shell:allow-spawn", "shell:allow-open"]
 }
