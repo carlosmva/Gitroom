@@ -34,6 +34,17 @@ export interface BranchList {
   branches: string[];
 }
 
+export type BranchAction = 'create' | 'rename' | 'merge' | 'delete';
+
+export interface StashEntry {
+  selector: string;
+  hash: string;
+  message: string;
+}
+
+export type StashAction = { action: 'save'; message: string } |
+  { action: 'apply' | 'drop'; selector: string; hash: string };
+
 export interface HistoryCommit {
   hash: string;
   short: string;
@@ -149,7 +160,7 @@ export class RepositoryService {
   }
 
   /** Version of the backend API; matches `API_VERSION` in backend/src/main.rs. */
-  readonly apiVersion = 6;
+  readonly apiVersion = 7;
 
   getHealth(): Promise<{ ok: boolean; service: string; api?: number }> {
     return firstValueFrom(this.http.get<{ ok: boolean; service: string; api?: number }>(this.endpoint('/api/health')));
@@ -189,8 +200,20 @@ export class RepositoryService {
     return firstValueFrom(this.http.get<BranchList>(this.endpoint('/api/local-repos/branches'), { params: { path } }));
   }
 
-  switchBranch(path: string, branch: string): Promise<CommandResponse> {
-    return firstValueFrom(this.http.post<CommandResponse>(this.endpoint('/api/local-repos/branch'), { path, branch }));
+  switchBranch(path: string, branch: string, stash: boolean): Promise<CommandResponse> {
+    return firstValueFrom(this.http.post<CommandResponse>(this.endpoint('/api/local-repos/branch'), { path, branch, stash }));
+  }
+
+  branchAction(path: string, action: BranchAction, branch: string): Promise<CommandResponse> {
+    return firstValueFrom(this.http.post<CommandResponse>(this.endpoint('/api/local-repos/branch-action'), { path, action, branch }));
+  }
+
+  getStashes(path: string): Promise<StashEntry[]> {
+    return firstValueFrom(this.http.get<StashEntry[]>(this.endpoint('/api/local-repos/stashes'), { params: { path } }));
+  }
+
+  stashAction(path: string, action: StashAction): Promise<CommandResponse> {
+    return firstValueFrom(this.http.post<CommandResponse>(this.endpoint('/api/local-repos/stashes'), { path, ...action }));
   }
 
   getHistory(path: string, branch?: string): Promise<HistoryCommit[]> {
@@ -219,8 +242,8 @@ export class RepositoryService {
     return firstValueFrom(this.http.get<PullRequests>(this.endpoint('/api/local-repos/pull-requests'), { params: { path } }));
   }
 
-  ignore(path: string, file: string): Promise<CommandResponse> {
-    return firstValueFrom(this.http.post<CommandResponse>(this.endpoint('/api/local-repos/ignore'), { path, file }));
+  ignore(path: string, file: string, directory: boolean): Promise<CommandResponse> {
+    return firstValueFrom(this.http.post<CommandResponse>(this.endpoint('/api/local-repos/ignore'), { path, file, directory }));
   }
 
   resolve(path: string, file: string, choice: ConflictChoice): Promise<CommandResponse> {

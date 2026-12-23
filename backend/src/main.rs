@@ -1,5 +1,6 @@
 mod bitbucket;
 mod file_actions;
+mod local_workflows;
 mod pull_requests;
 
 use axum::{
@@ -44,6 +45,10 @@ impl ApiError {
 
     fn not_found(message: impl Into<String>) -> Self {
         Self { status: StatusCode::NOT_FOUND, message: message.into() }
+    }
+
+    fn conflict(message: impl Into<String>) -> Self {
+        Self { status: StatusCode::CONFLICT, message: message.into() }
     }
 
     fn upstream(message: impl Into<String>) -> Self {
@@ -112,12 +117,6 @@ struct TreeQuery {
 struct BranchList {
     current: Option<String>,
     branches: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct SwitchBranchRequest {
-    path: String,
-    branch: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -277,7 +276,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/auth/bitbucket/logout", post(bitbucket::logout))
         .route("/api/local-repos", get(local_repos))
         .route("/api/local-repos/branches", get(list_branches))
-        .route("/api/local-repos/branch", post(switch_branch))
+        .route("/api/local-repos/branch", post(local_workflows::switch_branch))
+        .route("/api/local-repos/branch-action", post(local_workflows::branch_action))
+        .route("/api/local-repos/stashes", get(local_workflows::list_stashes).post(local_workflows::stash_action))
         .route("/api/local-repos/history-action", post(history_action))
         .route("/api/local-repos/tree", get(work_tree))
         .route("/api/local-repos/history", get(history))
@@ -333,7 +334,7 @@ async fn config(State(state): State<AppState>) -> Json<ConfigResponse> {
 /// Bumped whenever an endpoint the UI depends on is added or changes shape. The UI compares it with
 /// the version it was built for, so a stale helper left running on the port is reported instead of
 /// failing request by request.
-const API_VERSION: u32 = 6;
+const API_VERSION: u32 = 7;
 
 async fn health() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "ok": true, "service": "git-repo-manager", "api": API_VERSION }))
@@ -647,27 +648,6 @@ async fn list_branches(
     Ok(Json(BranchList { current, branches }))
 }
 
-async fn switch_branch(
-    State(state): State<AppState>,
-    Json(request): Json<SwitchBranchRequest>,
-) -> Result<Json<CommandResponse>, ApiError> {
-    let path = validate_existing_path(&request.path, &root_snapshot(&state.roots))?;
-    let branch = request.branch.trim();
-    if !valid_branch_name(branch) {
-        return Err(ApiError::bad_request("Choose a branch name from this repo"));
-    }
-    let output = run_git(&path, &["switch", "--", branch]).await?;
-    if !output.success {
-        return Err(ApiError::upstream(command_error("git switch", &output)));
-    }
-    let repo = repo_summary(&path).await?;
-    Ok(Json(CommandResponse {
-        ok: true,
-        message: format!("Working branch is {branch}"),
-        repo: Some(repo),
-    }))
-}
-
 async fn history_action(
     State(state): State<AppState>,
     Json(request): Json<HistoryActionRequest>,
@@ -686,7 +666,11 @@ async fn history_action(
             }
             (
                 "git switch",
-                vec!["switch".to_string(), "-c".to_string(), name.to_string(), hash.clone()],
+                vec![
+                    "switch".to_string(), "--no-overwrite-ignore".to_string(),
+                    "--no-recurse-submodules".to_string(), "-c".to_string(), name.to_string(),
+                    hash.clone(),
+                ],
                 format!("Created and switched to {name}."),
             )
         }
@@ -701,6 +685,7 @@ async fn history_action(
             format!("Cherry-picked {}.", hash.chars().take(7).collect::<String>()),
         ),
     };
+    let _guard = local_workflows::lock_repo(&path).await?;
     let output = run_command_owned("git", &args, Some(&path)).await?;
     if !output.success {
         return Err(ApiError::upstream(command_error(command, &output)));
@@ -990,6 +975,7 @@ async fn continue_operation(
     Json(request): Json<ContinueRequest>,
 ) -> Result<Json<CommandResponse>, ApiError> {
     let path = validate_existing_path(&request.path, &root_snapshot(&state.roots))?;
+    let _guard = local_workflows::lock_repo(&path).await?;
     let operation = pending_operation(&path).await?
         .filter(|&operation| operation == request.operation)
         .ok_or_else(|| ApiError::bad_request("The Git operation has changed. Refresh and try again."))?;
@@ -1529,7 +1515,10 @@ async fn local_action(
     let path = validate_existing_path(&request.path, &root_snapshot(&state.roots))?;
     let (action_name, output) = match request.action {
         LocalAction::Fetch => ("fetch", run_git(&path, &["fetch"]).await?),
-        LocalAction::Pull => ("pull", run_git(&path, &["pull", "--ff-only"]).await?),
+        LocalAction::Pull => {
+            let _guard = local_workflows::lock_repo(&path).await?;
+            ("pull", run_git(&path, &["pull", "--ff-only"]).await?)
+        }
         LocalAction::Push => ("push", push_current_branch(&path).await?),
     };
     if !output.success {
@@ -1851,17 +1840,27 @@ fn command_error(command: &str, output: &CommandOutput) -> String {
 }
 
 async fn run_git(path: &Path, args: &[&str]) -> Result<CommandOutput, ApiError> {
-    let args = args.iter().map(|arg| (*arg).to_string()).collect::<Vec<_>>();
-    run_command_owned("git", &args, Some(path)).await
+    run_command("git", args, Some(path)).await
 }
 
 async fn run_command(program: &str, args: &[&str], cwd: Option<&Path>) -> Result<CommandOutput, ApiError> {
-    let args = args.iter().map(|arg| (*arg).to_string()).collect::<Vec<_>>();
-    run_command_owned(program, &args, cwd).await
+    run_process(program, args, cwd, false).await
 }
 
 async fn run_command_owned(program: &str, args: &[String], cwd: Option<&Path>) -> Result<CommandOutput, ApiError> {
+    run_process(program, args, cwd, false).await
+}
+
+async fn run_process(
+    program: &str,
+    args: &[impl AsRef<std::ffi::OsStr>],
+    cwd: Option<&Path>,
+    c_locale: bool,
+) -> Result<CommandOutput, ApiError> {
     let mut command = Command::new(program);
+    if c_locale {
+        command.env("LC_ALL", "C").env_remove("LANGUAGE");
+    }
     command.kill_on_drop(true);
     // The desktop helper's stdin is its lifetime pipe, not input for Git or gh.
     command.stdin(Stdio::null());

@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { Component, ElementRef, EventEmitter, HostListener, Input, OnChanges, OnDestroy, Output, SimpleChanges, ViewChild, inject } from '@angular/core';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { FormsModule } from '@angular/forms';
@@ -5,6 +6,7 @@ import { errorMessage } from './errors';
 import { FileTreeNode, FileTreeRow, buildFileTree, flattenFileTree } from './file-tree';
 import { GraphLayout, LaidCommit, ROW_HEIGHT, laneX, layoutHistory, rowY } from './history-graph';
 import {
+  BranchAction,
   ChangeSet,
   ChangedFile,
   CommitFile,
@@ -16,6 +18,8 @@ import {
   FileStatus,
   RepoSummary,
   RepositoryService,
+  StashAction,
+  StashEntry,
 } from './repository.service';
 import { PullRequestsComponent } from './pull-requests.component';
 import { ToastService } from './toast.service';
@@ -50,8 +54,16 @@ interface DiffTarget {
   oldPath: string | null;
 }
 
-type MenuTarget = { row: LaidCommit; file?: never } | { file: ChangedFile; row?: never };
+type MenuTarget = { row: LaidCommit; node?: never } | { node: FileTreeNode<ChangedFile>; row?: never };
 type ContextMenu = MenuTarget & { x: number; y: number; trigger: HTMLElement };
+
+interface Confirmation {
+  title: string;
+  explanation: string;
+  label: string;
+  apply: () => void;
+  detail?: string;
+}
 
 /** Header lines every diff has; the file path is already in the pane header. */
 const HIDDEN_META = /^(diff --git |index |--- |\+\+\+ )/;
@@ -87,9 +99,18 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
   readonly rowY = rowY;
 
   tab: Tab = 'changes';
-  busy: '' | 'branch' | 'stage' | 'commit' | 'history' = '';
+  busy: '' | 'branch' | 'stage' | 'commit' | 'history' | 'stash' = '';
   branches: string[] = [];
   workingBranch = '';
+  @ViewChild('toolsPanel') private toolsPanel!: ElementRef<HTMLDialogElement>;
+  tools: 'branches' | 'stashes' = 'branches';
+  toolsError = '';
+  branchAction: BranchAction = 'create';
+  branchName = '';
+  branchTarget = '';
+  stashMessage = '';
+  stashes: StashEntry[] | null = null;
+  stashesLoading = false;
 
   changes: ChangeSet | null = null;
   changesLoading = false;
@@ -116,7 +137,7 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
   private readonly host = inject(ElementRef<HTMLElement>);
   @ViewChild('menuPanel') private menuPanel?: ElementRef<HTMLElement>;
   @ViewChild('confirmation') private confirmation!: ElementRef<HTMLDialogElement>;
-  pending: { file: ChangedFile; choice: ConflictChoice | 'ignore'; explanation: string } | null = null;
+  pending: Confirmation | null = null;
   /** Short-lived cue for tab, branch, and commit transitions. Cleared so a later change can restart it. */
   motionKind: '' | 'tab' | 'branch' | 'commit' = '';
   /** Paths that just staged or unstaged, used for a one-shot row flash. */
@@ -178,25 +199,177 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
     if (wantsCommitDiff && !this.diffTarget) this.openFirstCommitFile();
   }
 
-  async changeBranch(branch: string): Promise<void> {
-    if (!branch || branch === this.workingBranch) return;
-    const previous = this.workingBranch;
-    this.workingBranch = branch;
+  selectBranch(select: HTMLSelectElement): void {
+    const branch = select.value;
+    select.value = this.workingBranch;
+    if (branch && branch !== this.workingBranch) void this.changeBranch(branch, false);
+  }
+
+  private async changeBranch(branch: string, stash: boolean): Promise<void> {
+    if (this.busy) return;
+    const path = this.repo.path;
     this.busy = 'branch';
     try {
-      const result = await this.repositories.switchBranch(this.repo.path, branch);
+      const result = await this.repositories.switchBranch(path, branch, stash);
+      if (this.repo.path !== path) return;
+      this.workingBranch = result.repo?.branch ?? branch;
       this.emitRepo(result.repo);
-      this.toasts.success(`Working branch is ${branch}.`);
-      this.pulse('branch');
-      this.selectedCommit = null;
-      this.commitPinned = false;
-      this.clearDiff();
-      await this.reload(false);
+      this.toasts.success(result.message);
+      await this.reloadAfterBranchChange();
     } catch (error: unknown) {
-      this.workingBranch = previous;
-      this.fail(error);
+      if (this.repo.path !== path) return;
+      if (!stash && error instanceof HttpErrorResponse && error.status === 409) {
+        this.ask({
+          title: `Switch to ${branch}?`,
+          detail: errorMessage(error),
+          explanation: 'Git would overwrite local changes. Save staged, unstaged, and untracked changes in Stashes before switching. Nothing will be applied to the destination branch.',
+          label: 'Stash and switch',
+          apply: () => void this.changeBranch(branch, true),
+        });
+      } else {
+        this.fail(error);
+        if (stash) {
+          await this.loadBranches();
+          await this.reload(false);
+        }
+      }
     } finally {
-      this.busy = '';
+      if (this.repo.path === path) this.busy = '';
+    }
+  }
+
+  openTools(tools: 'branches' | 'stashes'): void {
+    this.tools = tools;
+    this.toolsError = '';
+    this.toolsPanel.nativeElement.showModal();
+    if (tools === 'branches') {
+      this.branchName = '';
+      this.branchTarget = '';
+      this.branchAction = 'create';
+      void this.loadBranches();
+    } else {
+      void this.loadStashes();
+    }
+  }
+
+  submitBranchAction(): void {
+    if (this.busy || this.changes?.operation || this.conflictCount) return;
+    const action = this.branchAction;
+    const branch = (action === 'create' || action === 'rename' ? this.branchName : this.branchTarget).trim();
+    if (!branch) return;
+    if (action === 'delete' || action === 'merge') {
+      this.ask({
+        title: action === 'delete' ? `Delete ${branch}?` : `Merge ${branch} into ${this.workingBranch}?`,
+        explanation: action === 'delete'
+          ? 'Git will refuse to delete a checked-out branch or one that has not been merged.'
+          : 'This updates the current branch. If Git finds conflicts, resolve them in Changes before continuing.',
+        label: action === 'delete' ? 'Delete branch' : 'Merge branch',
+        apply: () => void this.runBranchAction(action, branch),
+      });
+    } else {
+      void this.runBranchAction(action, branch);
+    }
+  }
+
+  private async runBranchAction(action: BranchAction, branch: string): Promise<void> {
+    const path = this.repo.path;
+    this.toolsError = '';
+    this.busy = 'branch';
+    try {
+      const result = await this.repositories.branchAction(path, action, branch);
+      if (this.repo.path !== path) return;
+      this.emitRepo(result.repo);
+      this.toasts.success(result.message);
+      this.toolsPanel.nativeElement.close();
+      await this.loadBranches();
+      if (action !== 'delete') await this.reloadAfterBranchChange();
+    } catch (error: unknown) {
+      if (this.repo.path !== path) return;
+      if (action === 'merge') {
+        await this.reload(false);
+        if (this.conflictCount) {
+          this.toolsPanel.nativeElement.close();
+          this.setTab('changes');
+          this.openConflict();
+        }
+      }
+      this.failTool(error);
+    } finally {
+      if (this.repo.path === path) this.busy = '';
+    }
+  }
+
+  private async reloadAfterBranchChange(): Promise<void> {
+    this.pulse('branch');
+    this.selectedCommit = null;
+    this.commitPinned = false;
+    this.clearDiff();
+    await this.reload(false);
+  }
+
+  saveStash(): void {
+    if (!this.busy && !this.changes?.operation && !this.conflictCount) {
+      void this.runStash({ action: 'save', message: this.stashMessage.trim() });
+    }
+  }
+
+  useStash(action: 'apply' | 'drop', entry: StashEntry): void {
+    if (this.busy) return;
+    this.ask({
+      title: action === 'apply' ? `Apply ${entry.selector}?` : `Delete ${entry.selector}?`,
+      explanation: action === 'apply'
+        ? 'Restore these changes, including their staged state, on the current branch. The stash entry stays saved even if there are conflicts.'
+        : 'Remove this saved entry permanently. Your working files will not change.',
+      label: action === 'apply' ? 'Apply stash' : 'Delete stash',
+      apply: () => void this.runStash({ action, selector: entry.selector, hash: entry.hash }),
+    });
+  }
+
+  private async runStash(action: StashAction): Promise<void> {
+    const path = this.repo.path;
+    this.toolsError = '';
+    this.busy = 'stash';
+    try {
+      const result = await this.repositories.stashAction(path, action);
+      if (this.repo.path !== path) return;
+      this.emitRepo(result.repo);
+      this.toasts.success(result.message);
+      if (action.action === 'save') this.stashMessage = '';
+      if (action.action === 'apply') {
+        this.toolsPanel.nativeElement.close();
+        this.setTab('changes');
+      }
+    } catch (error: unknown) {
+      if (this.repo.path === path) this.failTool(error);
+    } finally {
+      if (this.repo.path === path) {
+        if (action.action !== 'drop') await this.loadChanges();
+        if (action.action === 'apply' && this.conflictCount) {
+          this.toolsPanel.nativeElement.close();
+          this.setTab('changes');
+          this.openConflict();
+          if (this.toolsError) this.toasts.error(this.toolsError);
+        }
+        if (this.toolsPanel.nativeElement.open && this.tools === 'stashes') await this.loadStashes();
+        this.busy = '';
+      }
+    }
+  }
+
+  private async loadStashes(): Promise<void> {
+    if (this.stashesLoading) return;
+    const path = this.repo.path;
+    this.stashesLoading = true;
+    try {
+      const stashes = await this.repositories.getStashes(path);
+      if (this.repo.path === path) this.stashes = stashes;
+    } catch (error: unknown) {
+      if (this.repo.path === path) {
+        this.stashes = null;
+        this.fail(error);
+      }
+    } finally {
+      if (this.repo.path === path) this.stashesLoading = false;
     }
   }
 
@@ -297,7 +470,7 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
     const y = (pointer ? event.clientY : anchor.bottom) - box.top;
     this.contextMenu = { ...target, trigger, x, y };
     if (target.row) void this.selectCommit(target.row);
-    else this.openChange(target.file);
+    else if (target.node.entry) this.openChange(target.node.entry);
     requestAnimationFrame(() => {
       const panel = this.menuPanel?.nativeElement;
       if (!panel) return;
@@ -321,10 +494,10 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
     items[(current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
   }
 
-  async copyPath(file: ChangedFile): Promise<void> {
+  async copyPath(path: string): Promise<void> {
     this.closeContextMenu();
     try {
-      await navigator.clipboard.writeText(file.path);
+      await navigator.clipboard.writeText(path);
       this.toasts.success('Copied relative path.');
     } catch {
       this.toasts.error('Could not copy that path.');
@@ -343,30 +516,48 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
     return code === 'DD' || (side === 'ours' ? code === 'DU' || code === 'UA' : code === 'UD' || code === 'AU');
   }
 
-  confirmFile(file: ChangedFile, choice: ConflictChoice | 'ignore'): void {
+  containsConflict(node: FileTreeNode<ChangedFile>): boolean {
+    return node.files.some((file) => !!file.conflict);
+  }
+
+  confirmIgnore(node: FileTreeNode<ChangedFile>): void {
+    const path = this.repo.path;
+    const target = node.dir ? 'folder' : 'file';
+    this.ask({
+      title: node.path,
+      explanation: `Add this exact ${target} to the root .gitignore? This does not remove files or change staging. Git still shows changes to tracked files.`,
+      label: 'Add to .gitignore',
+      apply: () => void this.runStaging(() => this.repositories.ignore(path, node.path, node.dir), ['.gitignore'], true),
+    });
+  }
+
+  confirmFile(file: ChangedFile, choice: ConflictChoice): void {
+    const path = this.repo.path;
+    const explanation = choice === 'edited'
+      ? 'Stage the current working copy, or its deletion, as the resolution?'
+      : this.sideDeleted(file, choice)
+        ? `The ${choice} side deleted this file. Remove the working copy and stage the deletion?`
+        : `Replace the entire file with ${choice} and stage it? Any manual edits to this file will be lost.`;
+    this.ask({
+      title: file.path,
+      explanation,
+      label: choice === 'edited' ? 'Mark resolved' : `Use ${choice}`,
+      apply: () => void this.runStaging(() => this.repositories.resolve(path, file.path, choice), [file.path], true),
+    });
+  }
+
+  private ask(confirmation: Confirmation): void {
+    this.contextMenu?.trigger.focus({ preventScroll: true });
     this.closeContextMenu();
-    if (this.busy) return;
-    const explanation = choice === 'ignore'
-      ? file.unstaged === 'untracked'
-        ? 'Add this exact path to the root .gitignore? The file stays on disk.'
-        : 'Add this exact path to the root .gitignore? Git only ignores untracked files. Tracked changes will still appear in Changes, and staging stays as it is.'
-      : choice === 'edited'
-        ? 'Stage the current working copy, or its deletion, as the resolution?'
-        : this.sideDeleted(file, choice)
-          ? `The ${choice} side deleted this file. Remove the working copy and stage the deletion?`
-          : `Replace the entire file with ${choice} and stage it? Any manual edits to this file will be lost.`;
-    this.pending = { file, choice, explanation };
+    this.pending = confirmation;
     this.confirmation.nativeElement.showModal();
   }
 
-  applyFile(): void {
-    this.confirmation.nativeElement.close();
+  applyConfirmed(): void {
     if (!this.pending || this.busy) return;
-    const { file, choice } = this.pending;
-    const path = this.repo.path;
-    void this.runStaging(() => choice === 'ignore'
-      ? this.repositories.ignore(path, file.path)
-      : this.repositories.resolve(path, file.path, choice), [choice === 'ignore' ? '.gitignore' : file.path], true);
+    const { apply } = this.pending;
+    this.confirmation.nativeElement.close();
+    apply();
   }
 
   async continueOperation(): Promise<void> {
@@ -539,8 +730,7 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
       if (!rows[target].node.dir) this.openRow(kind, target);
     };
     if (kind === 'changes' && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
-      const file = this.changeRows[index].node.entry;
-      if (file) this.openMenu(event, { file });
+      this.openMenu(event, { node: this.changeRows[index].node });
       return;
     }
     switch (event.key) {
@@ -599,9 +789,14 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
   // ── Loading ──────────────────────────────────────────────────────
 
   private reset(): void {
+    this.toolsPanel?.nativeElement.close();
+    this.confirmation?.nativeElement.close();
     this.busy = '';
     this.branches = [];
     this.workingBranch = '';
+    this.stashes = null;
+    this.stashesLoading = false;
+    this.stashMessage = '';
     this.changes = null;
     this.changeTree = [];
     this.changeRows = [];
@@ -643,7 +838,7 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
     try {
       const changes = await this.repositories.getChanges(path);
       if (path !== this.repo.path) return;
-      if (this.contextMenu?.file) this.closeContextMenu();
+      if (this.contextMenu?.node) this.closeContextMenu();
       this.changes = changes;
       this.changeTree = buildFileTree(changes.files);
       this.changeRows = flattenFileTree(this.changeTree, this.collapsedChanges);
@@ -883,6 +1078,11 @@ export class RepoDetailComponent implements OnChanges, OnDestroy {
       window.clearTimeout(this.copiedTimer);
       this.copiedTimer = null;
     }
+  }
+
+  private failTool(error: unknown): void {
+    if (this.toolsPanel.nativeElement.open) this.toolsError = errorMessage(error);
+    else this.fail(error);
   }
 
   private fail(error: unknown): void {

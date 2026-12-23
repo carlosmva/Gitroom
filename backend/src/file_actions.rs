@@ -14,6 +14,8 @@ use std::{
 pub(super) struct IgnoreRequest {
     path: String,
     file: String,
+    #[serde(default)]
+    directory: bool,
 }
 
 #[derive(Deserialize)]
@@ -82,9 +84,9 @@ async fn worktree(state: &AppState, path: &str, file: &str) -> Result<PathBuf, A
     Ok(root)
 }
 
-// Check every component, not just the leaf. A genuinely missing path can be a
-// deletion resolution; a dangling symlink or an inaccessible parent cannot.
-fn regular_file(root: &Path, file: &str) -> Result<bool, ApiError> {
+// Check every component, not just the leaf. A genuinely missing path can
+// represent a deletion; a dangling symlink or an inaccessible parent cannot.
+fn check_target(root: &Path, file: &str, directory: bool) -> Result<bool, ApiError> {
     let mut path = root.to_path_buf();
     let mut parts = file.split('/').peekable();
     while let Some(part) = parts.next() {
@@ -94,11 +96,12 @@ fn regular_file(root: &Path, file: &str) -> Result<bool, ApiError> {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(ApiError::bad_request(format!("Cannot inspect {file}: {e}"))),
         };
-        let parent = parts.peek().is_some();
-        if is_link(&meta) || (parent && !meta.is_dir()) || (!parent && !meta.is_file()) {
-            return Err(ApiError::bad_request(format!("Choose a regular file without links: {file}")));
+        let expect_dir = directory || parts.peek().is_some();
+        if is_link(&meta) || if expect_dir { !meta.is_dir() } else { !meta.is_file() } {
+            let kind = if directory { "directory" } else { "regular file" };
+            return Err(ApiError::bad_request(format!("Choose a {kind} without links: {file}")));
         }
-        if parent && !matches!(fs::symlink_metadata(path.join(".git")), Err(e) if e.kind() == io::ErrorKind::NotFound) {
+        if expect_dir && !matches!(fs::symlink_metadata(path.join(".git")), Err(e) if e.kind() == io::ErrorKind::NotFound) {
             return Err(ApiError::bad_request("Open the nested repository to change its files."));
         }
     }
@@ -141,14 +144,14 @@ fn open_regular(path: &Path, append: bool) -> io::Result<File> {
     Ok(file)
 }
 
-fn append_ignore(root: &Path, file: &str) -> io::Result<()> {
+fn append_ignore(root: &Path, file: &str, directory: bool) -> io::Result<()> {
     let mut ignore = open_regular(&root.join(".gitignore"), true)?;
     let len = ignore.metadata()?.len();
     let mut tail = [0; 2];
     let count = len.min(2) as usize;
     ignore.seek(SeekFrom::End(-(count as i64)))?;
     ignore.read_exact(&mut tail[..count])?;
-    let mut rule = String::with_capacity(file.len() + 4);
+    let mut rule = String::with_capacity(file.len() + 5);
     if count > 0 && tail[count - 1] != b'\n' {
         rule.push('\n');
     }
@@ -159,31 +162,56 @@ fn append_ignore(root: &Path, file: &str) -> io::Result<()> {
         }
         rule.push(c);
     }
+    if directory {
+        rule.push('/');
+    }
     rule.push_str(if tail == *b"\r\n" { "\r\n" } else { "\n" });
     ignore.write_all(rule.as_bytes())
 }
 
 pub(super) async fn ignore(
     State(state): State<AppState>,
-    Json(IgnoreRequest { path, file }): Json<IgnoreRequest>,
+    Json(IgnoreRequest { path, file, directory }): Json<IgnoreRequest>,
 ) -> Result<Json<CommandResponse>, ApiError> {
     let guard = FILE_ACTION.lock().await;
     let root = worktree(&state, &path, &file).await?;
     if file.eq_ignore_ascii_case(".gitignore") {
         return Err(ApiError::bad_request("The root .gitignore cannot ignore itself."));
     }
-    regular_file(&root, ".gitignore")?;
-    regular_file(&root, &file)?;
+    check_target(&root, ".gitignore", false)?;
+    check_target(&root, &file, directory)?;
     let status = git(&root, &[
-        "--literal-pathspecs", "status", "--porcelain=v2", "-z", "--untracked-files=all", "--", &file,
+        "--no-optional-locks", "--literal-pathspecs", "status", "--porcelain=v2", "-z",
+        "--untracked-files=all", "--", &file,
     ]).await?;
     let changes = super::parse_status_v2(&status);
-    let Some(change) = changes.files.iter().find(|entry| entry.path == file && entry.conflict.is_none()) else {
-        return Err(ApiError::bad_request("Choose a changed file without conflicts. Refresh Changes."));
+    let check_path = if directory {
+        let mut changed = false;
+        let mut conflicted = false;
+        for entry in &changes.files {
+            let descendant = entry.path.strip_prefix(file.as_str())
+                .and_then(|rest| rest.strip_prefix('/'));
+            if entry.path == file || descendant.is_some() {
+                conflicted |= entry.conflict.is_some();
+            }
+            // Git reports an untracked nested repository as a single entry
+            // ending in '/', not as changed files inside this repository.
+            changed |= descendant.is_some_and(|rest| !rest.is_empty() && !rest.ends_with('/'));
+        }
+        if !changed || conflicted {
+            return Err(ApiError::bad_request("Choose a changed directory without conflicts. Refresh Changes."));
+        }
+        Some(format!("./{file}/"))
+    } else {
+        let Some(change) = changes.files.iter().find(|entry| entry.path == file && entry.conflict.is_none()) else {
+            return Err(ApiError::bad_request("Choose a changed file without conflicts. Refresh Changes."));
+        };
+        (change.unstaged != Some("untracked")).then(|| format!("./{file}"))
     };
-    // Tracked paths stay in status even when an ignore rule already covers them.
-    if change.unstaged != Some("untracked") {
-        let check = run_git(&root, &["check-ignore", "--no-index", "-q", "--", &format!("./{file}")]).await?;
+    // Tracked changes stay in status even when an ignore rule already covers them.
+    // The trailing slash makes Git test directory-only rules for deleted folders.
+    if let Some(check_path) = check_path {
+        let check = run_git(&root, &["check-ignore", "--no-index", "-q", "--", &check_path]).await?;
         if check.success {
             return Err(ApiError::bad_request("An ignore rule already covers this path. Git still shows tracked changes."));
         }
@@ -191,7 +219,7 @@ pub(super) async fn ignore(
             return Err(ApiError::upstream(command_error("git", &check)));
         }
     }
-    append_ignore(&root, &file)
+    append_ignore(&root, &file, directory)
         .map_err(|e| ApiError::bad_request(format!("Cannot update .gitignore: {e}")))?;
     drop(guard);
     Ok(Json(CommandResponse {
@@ -270,7 +298,7 @@ pub(super) async fn resolve(
         }
     }
 
-    let exists = regular_file(&root, &file)?;
+    let exists = check_target(&root, &file, false)?;
     let resolution = match side {
         None => {
             if exists {
@@ -331,9 +359,14 @@ mod tests {
         }
 
         async fn ignore(&self, file: &str) -> Result<CommandResponse, ApiError> {
+            self.ignore_target(file, false).await
+        }
+
+        async fn ignore_target(&self, file: &str, directory: bool) -> Result<CommandResponse, ApiError> {
             ignore(State(self.state.clone()), Json(IgnoreRequest {
                 path: self.root.to_str().unwrap().into(),
                 file: file.into(),
+                directory,
             })).await.map(|Json(result)| result)
         }
 
@@ -437,12 +470,72 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ignores_only_the_literal_directory_preserving_tracked_changes() {
+        let repo = Repo::new().await;
+        let folder = "logs/ #![a]";
+        let tracked = format!("{folder}/tracked");
+        let untracked = format!("{folder}/untracked");
+        let siblings = ["logs/ #!a/untracked", "logs/ #![a]-other/untracked", "other/logs/ #![a]/untracked"];
+        for file in [&*tracked, &*untracked].into_iter().chain(siblings) {
+            let path = repo.root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "original").unwrap();
+        }
+        repo.git(&["--literal-pathspecs", "add", "--", &tracked]).await;
+        fs::write(repo.root.join(&tracked), "working copy").unwrap();
+        let index = repo.git(&["ls-files", "--stage"]).await;
+
+        repo.ignore_target(folder, true).await.unwrap();
+        assert!(repo.ignore_target(folder, true).await.is_err());
+        assert_eq!(fs::read(repo.root.join(".gitignore")).unwrap(), b"/logs/\\ \\#\\!\\[a\\]/\n");
+        assert_eq!(repo.git(&["ls-files", "--stage"]).await, index);
+        assert_eq!(fs::read_to_string(repo.root.join(&tracked)).unwrap(), "working copy");
+        assert_eq!(fs::read_to_string(repo.root.join(&untracked)).unwrap(), "original");
+        let changes = repo.git(&["status", "--porcelain=v2", "-z", "-uall"]).await;
+        let changes = super::super::parse_status_v2(&changes);
+        assert!(changes.files.iter().any(|entry| entry.path == tracked && entry.staged == Some("added") && entry.unstaged == Some("modified")));
+        assert!(!changes.files.iter().any(|entry| entry.path == untracked));
+        assert!(siblings.iter().all(|name| changes.files.iter().any(|entry| entry.path == *name && entry.unstaged == Some("untracked"))));
+    }
+
+    #[tokio::test]
+    async fn ignores_a_missing_directory_only_for_changed_descendants() {
+        let repo = Repo::new().await;
+        fs::create_dir(repo.root.join("gone")).unwrap();
+        for file in ["gone/tracked", "gone-as-file"] {
+            fs::write(repo.root.join(file), "base").unwrap();
+        }
+        repo.git(&["add", "."]).await;
+        repo.git(&["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--no-gpg-sign", "-qm", "base"]).await;
+        fs::remove_file(repo.root.join("gone/tracked")).unwrap();
+        fs::remove_dir(repo.root.join("gone")).unwrap();
+        fs::remove_file(repo.root.join("gone-as-file")).unwrap();
+        fs::write(repo.root.join("go"), "prefix sibling").unwrap();
+        assert!(repo.ignore_target("go", true).await.is_err());
+        assert!(repo.ignore_target("gon", true).await.is_err());
+        assert!(repo.ignore_target("gone-as-file", true).await.is_err());
+        assert!(!repo.root.join(".gitignore").exists());
+
+        repo.ignore_target("gone", true).await.unwrap();
+        assert!(repo.ignore_target("gone", true).await.is_err());
+        assert_eq!(fs::read(repo.root.join(".gitignore")).unwrap(), b"/gone/\n");
+        assert!(!repo.root.join("gone").exists());
+        assert_eq!(repo.git(&["status", "--porcelain", "--", "gone/tracked"]).await, " D gone/tracked\n");
+        fs::write(repo.root.join("gone"), "now a file").unwrap();
+        assert!(!run_git(&repo.root, &["check-ignore", "-q", "--", "gone"]).await.unwrap().success);
+    }
+
+    #[tokio::test]
     async fn rejects_stale_directory_and_non_root_targets() {
         let repo = Repo::new().await;
         fs::create_dir(repo.root.join("sub")).unwrap();
         fs::write(repo.root.join("sub/file"), "untracked").unwrap();
         for file in ["sub", ".git/HEAD", "gone", ".gitignore"] {
             assert!(repo.ignore(file).await.is_err(), "{file}");
+        }
+        fs::create_dir(repo.root.join("empty")).unwrap();
+        for file in ["sub/file", ".git/objects", "gone", "empty", ".gitignore"] {
+            assert!(repo.ignore_target(file, true).await.is_err(), "{file}");
         }
         assert!(worktree(&repo.state, repo.root.join("sub").to_str().unwrap(), "file").await.is_err());
         let outside = tempdir().unwrap();
@@ -455,7 +548,11 @@ mod tests {
     #[tokio::test]
     async fn stages_the_selected_side_without_touching_glob_matches_or_resolved_files() {
         let repo = Repo::new().await;
-        repo.conflicts(&["[x]", "x", "deleted-here", "deleted-there"]).await;
+        repo.conflicts(&["[x]", "x", "deleted-here", "deleted-there", "dir/conflict"]).await;
+        fs::write(repo.root.join("dir/untracked"), "a changed descendant").unwrap();
+        assert!(repo.ignore_target("dir", true).await.is_err());
+        assert!(!repo.root.join(".gitignore").exists());
+        repo.resolve("dir/conflict", Choice::Ours).await.unwrap();
         repo.resolve("[x]", Choice::Theirs).await.unwrap();
         assert_eq!(repo.git(&["show", ":[x]"]).await, "theirs\n");
         assert_eq!(fs::read_to_string(repo.root.join("[x]")).unwrap(), "theirs\n");
@@ -523,11 +620,13 @@ mod tests {
         let target = outside.path().join("file");
         fs::write(&target, "untouched").unwrap();
         fs::create_dir(repo.root.join("dir/.git")).unwrap();
+        assert!(repo.ignore_target("dir", true).await.is_err());
         assert!(repo.resolve("dir/file", Choice::Ours).await.is_err());
         fs::remove_dir(repo.root.join("dir/.git")).unwrap();
         fs::remove_file(repo.root.join("dir/file")).unwrap();
         fs::remove_dir(repo.root.join("dir")).unwrap();
         symlink(outside.path(), repo.root.join("dir")).unwrap();
+        assert!(repo.ignore_target("dir", true).await.is_err());
         assert!(repo.resolve("dir/file", Choice::Theirs).await.is_err());
         assert!(repo.resolve("dir/file", Choice::Edited).await.is_err());
         symlink(&target, repo.root.join("link")).unwrap();

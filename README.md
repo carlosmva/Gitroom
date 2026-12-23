@@ -34,7 +34,9 @@ The API binds to `127.0.0.1` by default. `GIT_MANAGER_ROOTS` sets the initial fo
 
 ## Working with a repo
 
-- **Changes:** Right-click a file or press Shift+F10 on its row to view the diff, copy its relative path, stage or unstage. **Add to .gitignore** adds the exact path to the root `.gitignore` without changing the file or staging. Git hides untracked files only. Tracked files still appear in Changes. Review and commit `.gitignore` to share the rule.
+- **Changes:** On Windows or Mac, right-click a file or folder, press Shift+F10 on its row, or choose its **…** button. **Add to .gitignore** adds an exact rule to the root `.gitignore`; a folder rule covers its descendants. Files stay on disk, staging is unchanged, and tracked changes still appear. Review and commit `.gitignore` to share the rule.
+- **Branches:** Use the branch picker to switch and **Branches…** to create, rename, merge, or safely delete a local branch. If switching would overwrite edits, choose **Stash and switch** to save them without applying them to the destination branch, or **Cancel** to stay put.
+- **Stashes:** Save staged, unstaged, and untracked changes without a commit. Switch back to the branch where the changes belong, then use **Apply** to restore them, including staging. Applying keeps the stash; delete it separately once you no longer need it.
 - **Conflicts:** Open a file marked `!`. Choose **Use ours** (Git stage 2) or **Use theirs** (stage 3) to replace the entire file and stage it. A deleted side removes the file. During rebase, ours is the rebased history so far, theirs is the commit being replayed. To combine both versions, edit the file in your editor, remove the conflict markers and choose **Mark resolved**. Bulk staging skips conflicts. Review the staged result, then continue the merge, rebase or cherry-pick with Git's prepared message.
 - **Pull requests:** The tab reads open PRs from the repo’s `origin`, independently of the sidebar provider. Filter by number, title, author or branch. Use **Refresh PRs** to update or follow a link to review on the provider. The tracker doesn't create or merge PRs.
 
@@ -129,9 +131,10 @@ The UI talks to the Rust helper over a small JSON API on `127.0.0.1:8787`:
 | GitHub sign-in | `GET /api/auth`, `POST /api/auth/login`, `POST /api/auth/open`, `POST /api/auth/logout` |
 | Bitbucket Cloud account and workspaces | `GET /api/auth/bitbucket`, `POST /api/auth/bitbucket` (email and token), `POST /api/auth/bitbucket/logout` (JSON `{}`) |
 | Repos | `GET /api/local-repos?root=…`, `POST /api/local-repos/clone`, `POST /api/local-repos/action` (fetch, pull, push) |
-| Branches and history | `GET /api/local-repos/branches`, `POST /api/local-repos/branch`, `GET /api/local-repos/history`, `GET /api/local-repos/tree` |
+| Branches and history | `GET /api/local-repos/branches`, `POST /api/local-repos/branch` (optional `stash` after a blocked switch), `POST /api/local-repos/branch-action`, `GET /api/local-repos/history`, `GET /api/local-repos/tree` |
+| Stashes | `GET /api/local-repos/stashes`, `POST /api/local-repos/stashes` (save, apply, delete) |
 | Changes and commits | `GET /api/local-repos/changes`, `POST /api/local-repos/stage`, `POST /api/local-repos/unstage`, `POST /api/local-repos/commit`, `GET /api/local-repos/commit` (a commit's files) |
-| File actions | `POST /api/local-repos/ignore` (`path`, `file`), `/api/local-repos/resolve` (also `choice`: `ours`, `theirs`, `edited`), `/api/local-repos/continue` (`path`, `operation`) |
+| File actions | `POST /api/local-repos/ignore` (`path`, `file`, optional `directory`), `/api/local-repos/resolve` (also `choice`: `ours`, `theirs`, `edited`), `/api/local-repos/continue` (`path`, `operation`) |
 | Pull requests | `GET /api/local-repos/pull-requests?path=…` (open PRs for `origin`) |
 | Diffs and previews | `GET /api/local-repos/diff`, `GET /api/local-repos/blob` (image or PDF bytes at a revision) |
 | Remote repos | `GET /api/remote-repos`, `POST /api/remote-repos` (GitHub by default). For Bitbucket list with `?provider=bitbucket&workspace=slug`; create with `provider: "bitbucket"`, `name: "workspace/repo"` and `visibility: "private"` or `"public"`. |

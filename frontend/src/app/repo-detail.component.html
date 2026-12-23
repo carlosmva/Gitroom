@@ -15,12 +15,16 @@
       }
     </div>
   }
-  <label class="branch-pick" [class.branch-flash]="motionKind === 'branch'">Branch
-    <select [ngModel]="workingBranch" (ngModelChange)="changeBranch($event)" [disabled]="!!busy || !!changes?.operation || !branches.length">
-      @if (!workingBranch) { <option value="" disabled>Detached HEAD</option> }
-      @for (branch of branches; track branch) { <option [value]="branch">{{ branch }}</option> }
-    </select>
-  </label>
+  <div class="branch-tools">
+    <label class="branch-pick" [class.branch-flash]="motionKind === 'branch'">Branch
+      <select #branchSelect (change)="selectBranch(branchSelect)" [disabled]="!!busy || !!changes?.operation || !branches.length">
+        @if (!workingBranch) { <option value="" selected disabled>Detached HEAD</option> }
+        @for (branch of branches; track branch) { <option [value]="branch" [selected]="branch === workingBranch">{{ branch }}</option> }
+      </select>
+    </label>
+    <button type="button" [disabled]="!!busy" (click)="openTools('branches')">Branches…</button>
+    <button type="button" [disabled]="!!busy" (click)="openTools('stashes')">Stashes…</button>
+  </div>
 </div>
 
 @if (tab === 'history') {
@@ -80,8 +84,8 @@
               [class.on]="!node.dir && diffTarget?.mode !== 'commit' && diffTarget?.file === node.path"
               [attr.aria-expanded]="node.dir ? !isCollapsed('changes', node.path) : null"
               [style.--depth]="row.depth"
-              [attr.aria-haspopup]="node.entry ? 'menu' : null"
-              (contextmenu)="node.entry && openMenu($event, { file: node.entry })"
+              aria-haspopup="menu"
+              (contextmenu)="openMenu($event, { node })"
               (click)="node.dir ? toggleFolder('changes', node.path) : openChange(node.entry!)"
               (keydown)="treeKey($event, 'changes', $index)">
               <input type="checkbox" class="stage-box"
@@ -98,8 +102,8 @@
                 <span class="tree-name" [title]="node.path">{{ node.name }}</span>
                 @if (node.entry!.old_path) { <span class="tree-from" [title]="'Renamed from ' + node.entry!.old_path">← {{ basename(node.entry!.old_path!) }}</span> }
                 <span class="status-letter" [attr.data-status]="statusOf(node.entry!)" [title]="statusOf(node.entry!)">{{ letter(statusOf(node.entry!)) }}</span>
-                <button type="button" class="file-more" aria-haspopup="menu" [attr.aria-label]="'Actions for ' + node.path" (click)="openMenu($event, { file: node.entry! })" (keydown)="$event.stopPropagation()">…</button>
               }
+              <button type="button" class="file-more" aria-haspopup="menu" [attr.aria-label]="'Actions for ' + node.path" (click)="openMenu($event, { node })" (keydown)="$event.stopPropagation()">…</button>
             </div>
           }
         </div>
@@ -258,32 +262,94 @@
       <button type="button" role="menuitem" (click)="historyAction('rebase')" [disabled]="!!busy || !!changes?.operation">Rebase current branch here…</button>
       <button type="button" role="menuitem" (click)="historyAction('cherry-pick')" [disabled]="!!busy || !!changes?.operation">Cherry-pick commit</button>
       <button type="button" role="menuitem" (click)="copyHash(row.hash); closeContextMenu()">Copy commit hash</button>
-    } @else if (menu.file; as file) {
-      <div class="commit-menu-title" [title]="file.path">{{ file.path }}</div>
-      <button type="button" role="menuitem" (click)="closeContextMenu()">View {{ file.conflict ? 'conflict' : 'diff' }}</button>
-      <button type="button" role="menuitem" (click)="copyPath(file)">Copy relative path</button>
-      @if (file.conflict) {
-        <button type="button" role="menuitem" [disabled]="!!busy" (click)="confirmFile(file, 'ours')">Use ours{{ sideDeleted(file, 'ours') ? ' (delete)' : '' }}…</button>
-        <button type="button" role="menuitem" [disabled]="!!busy" (click)="confirmFile(file, 'theirs')">Use theirs{{ sideDeleted(file, 'theirs') ? ' (delete)' : '' }}…</button>
-        <button type="button" role="menuitem" [disabled]="!!busy" (click)="confirmFile(file, 'edited')">Mark resolved…</button>
-      } @else {
-        @if (file.unstaged) { <button type="button" role="menuitem" [disabled]="!!busy" (click)="stageFromMenu(file, true)">Stage file</button> }
-        @if (file.staged) { <button type="button" role="menuitem" [disabled]="!!busy" (click)="stageFromMenu(file, false)">Unstage file</button> }
-        @if (file.path.toLowerCase() !== '.gitignore') {
-          <button type="button" role="menuitem" [disabled]="!!busy" (click)="confirmFile(file, 'ignore')">Add to .gitignore…</button>
+    } @else if (menu.node; as node) {
+      <div class="commit-menu-title" [title]="node.path">{{ node.path }}{{ node.dir ? '/' : '' }}</div>
+      @if (node.entry; as file) {
+        <button type="button" role="menuitem" (click)="closeContextMenu()">View {{ file.conflict ? 'conflict' : 'diff' }}</button>
+      }
+      <button type="button" role="menuitem" (click)="copyPath(node.path)">Copy relative path</button>
+      @if (node.entry; as file) {
+        @if (file.conflict) {
+          <button type="button" role="menuitem" [disabled]="!!busy" (click)="confirmFile(file, 'ours')">Use ours{{ sideDeleted(file, 'ours') ? ' (delete)' : '' }}…</button>
+          <button type="button" role="menuitem" [disabled]="!!busy" (click)="confirmFile(file, 'theirs')">Use theirs{{ sideDeleted(file, 'theirs') ? ' (delete)' : '' }}…</button>
+          <button type="button" role="menuitem" [disabled]="!!busy" (click)="confirmFile(file, 'edited')">Mark resolved…</button>
+        } @else {
+          @if (file.unstaged) { <button type="button" role="menuitem" [disabled]="!!busy" (click)="stageFromMenu(file, true)">Stage file</button> }
+          @if (file.staged) { <button type="button" role="menuitem" [disabled]="!!busy" (click)="stageFromMenu(file, false)">Unstage file</button> }
         }
+      }
+      @if (!node.entry?.conflict && node.path.toLowerCase() !== '.gitignore') {
+        <button type="button" role="menuitem" [disabled]="!!busy || containsConflict(node)" (click)="confirmIgnore(node)">Add to .gitignore…</button>
       }
     }
   </div>
 }
 
-<dialog #confirmation class="file-confirm" aria-labelledby="file-action-title" (close)="pending = null">
-  @if (pending; as action) {
-    <h2 id="file-action-title">{{ action.file.path }}</h2>
-    <p>{{ action.explanation }}</p>
-    <div>
-      <button type="button" autofocus (click)="confirmation.close()">Cancel</button>
-      <button type="button" class="primary" [disabled]="!!busy" (click)="applyFile()">{{ action.choice === 'ignore' ? 'Add to .gitignore' : action.choice === 'edited' ? 'Mark resolved' : 'Use ' + action.choice }}</button>
-    </div>
+<dialog #toolsPanel class="file-confirm repo-tools-dialog" aria-labelledby="repo-tools-title">
+  <h2 id="repo-tools-title">{{ tools === 'branches' ? 'Local branches' : 'Stashes' }}</h2>
+  @if (tools === 'branches') {
+    <p>Current branch: {{ workingBranch || 'Detached HEAD' }}</p>
+    @if (changes?.operation || conflictCount) {
+      <p role="status">Finish resolving your current changes before managing branches.</p>
+    }
+    <form (ngSubmit)="submitBranchAction()">
+      <label>Action
+        <select name="branchAction" [(ngModel)]="branchAction" [disabled]="!!busy">
+          <option value="create">Create and switch</option>
+          <option value="rename" [disabled]="!workingBranch">Rename current branch</option>
+          <option value="merge" [disabled]="!workingBranch">Merge into current branch</option>
+          <option value="delete">Delete merged branch</option>
+        </select>
+      </label>
+      @if (branchAction === 'create' || branchAction === 'rename') {
+        <label>New branch name <input name="branchName" [(ngModel)]="branchName" [disabled]="!!busy" required></label>
+      } @else {
+        <label>Branch
+          <select name="branchTarget" [(ngModel)]="branchTarget" [disabled]="!!busy" required>
+            <option value="" disabled>Choose a branch</option>
+            @for (branch of branches; track branch) {
+              @if (branch !== workingBranch) { <option [value]="branch">{{ branch }}</option> }
+            }
+          </select>
+        </label>
+      }
+      <button type="submit" class="primary" [disabled]="!!busy || !!changes?.operation || !!conflictCount || !(branchAction === 'create' || branchAction === 'rename' ? branchName.trim() : branchTarget)">
+        {{ branchAction === 'create' ? 'Create branch' : branchAction === 'rename' ? 'Rename branch' : branchAction === 'merge' ? 'Review merge…' : 'Review deletion…' }}
+      </button>
+    </form>
+  } @else {
+    <p>Save staged, unstaged, and untracked changes without committing. Ignored files stay on disk.</p>
+    <form (ngSubmit)="saveStash()">
+      <label>Stash message (optional) <input name="stashMessage" [(ngModel)]="stashMessage" [disabled]="!!busy"></label>
+      <button class="primary" type="submit" [disabled]="!!busy || !!conflictCount || !(changes && !changes.operation && changes.has_commits && changes.files.length)">Save changes to stash</button>
+    </form>
+    @if (stashesLoading) { <p role="status">Reading stashes…</p> }
+    @else if (!stashes) { <p role="alert">Could not read stashes. Reopen Stashes to retry.</p> }
+    @else if (!stashes.length) { <p>No saved stashes.</p> }
+    @else {
+      <ul class="stash-list" aria-label="Saved stashes">
+        @for (entry of stashes; track entry.selector) {
+          <li>
+            <strong>{{ entry.selector }}</strong> {{ entry.message }}
+            <div>
+              <button type="button" [disabled]="!!busy || !!changes?.operation || !!conflictCount" (click)="useStash('apply', entry)">Apply…</button>
+              <button type="button" [disabled]="!!busy" (click)="useStash('drop', entry)">Delete…</button>
+            </div>
+          </li>
+        }
+      </ul>
+    }
   }
+  @if (toolsError) { <pre class="confirm-detail" role="alert">{{ toolsError }}</pre> }
+  <div><button type="button" autofocus (click)="toolsPanel.close()" [disabled]="!!busy">Close</button></div>
+</dialog>
+
+<dialog #confirmation class="file-confirm" aria-labelledby="file-action-title" (close)="pending = null">
+  <h2 id="file-action-title">{{ pending?.title }}</h2>
+  <p>{{ pending?.explanation }}</p>
+  @if (pending?.detail; as detail) { <pre class="confirm-detail">{{ detail }}</pre> }
+  <div>
+    <button type="button" autofocus (click)="confirmation.close()">Cancel</button>
+    <button type="button" class="primary" [disabled]="!!busy || !pending" (click)="applyConfirmed()">{{ pending?.label }}</button>
+  </div>
 </dialog>
