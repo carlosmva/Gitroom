@@ -43,7 +43,7 @@ Build the unsigned Store package with:
 npm run build:windows:msix
 ```
 
-This creates `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msix/Gitroom_1.3.0.0_x64.msix`. The package uses the same publisher identity and company metadata as Lenses Magnifier:
+This creates `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msix/Gitroom_1.4.0.0_x64.msix`. The package uses the same publisher identity and company metadata as Lenses Magnifier:
 
 - Publisher: `CN=0BFC41EB-C76C-4084-AAE5-EE253FFACB27`
 - Publisher display name: `Northeastern Software Services LLC`
@@ -51,7 +51,7 @@ This creates `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msix/Gitroo
 Upload the `.msix` to the reserved Gitroom MSIX product in Partner Center. Do not sign it locally; Microsoft signs Store-distributed MSIX packages after certification. The `Identity Name` must match the value reserved for Gitroom in Partner Center; override it when needed:
 
 ```powershell
-.\scripts\package-msix.ps1 -Version 1.3.0.0 -IdentityName NortheasternSoftwareServi.Gitroom
+.\scripts\package-msix.ps1 -Version 1.4.0.0 -IdentityName NortheasternSoftwareServi.Gitroom
 ```
 
 ## Release for direct download
@@ -76,7 +76,7 @@ npm run release        # build, sign, notarize, staple, and check with Gatekeepe
 npm run release:check  # same build, ad-hoc signed and not notarized, to test the pipeline
 ```
 
-The DMG lands in `src-tauri/target/universal-apple-darwin/release/bundle/dmg/`. Publish the notarized build with `gh release create v1.2.0 <path-to-dmg>`.
+The DMG lands in `src-tauri/target/universal-apple-darwin/release/bundle/dmg/`. Publish the notarized build with `gh release create v1.4.0 <path-to-dmg>`.
 
 No Apple secret is read from the environment or stored in the repo: the script finds the certificate in your keychain and `notarytool` reads the Keychain profile. `.gitignore` blocks certificates, keys, and provisioning profiles.
 

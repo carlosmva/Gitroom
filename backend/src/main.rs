@@ -1207,27 +1207,10 @@ async fn create_commit(
     if !request.push {
         return Ok(Json(CommandResponse { ok: true, message: format!("Committed {short}."), repo: Some(repo_summary(&path).await?) }));
     }
-    let tracking = run_git(&path, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).await?;
-    let pushed = if tracking.success {
-        run_git(&path, &["push"]).await?
-    } else {
-        let remotes = run_git(&path, &["remote"]).await?;
-        let names: Vec<&str> = remotes.stdout.lines().map(str::trim).filter(|name| !name.is_empty()).collect();
-        let remote = if names.contains(&"origin") {
-            "origin"
-        } else if let [only] = names.as_slice() {
-            only
-        } else if names.is_empty() {
-            return Err(ApiError::bad_request(format!(
-                "Committed {short}. The commit is saved here, but this repo has no remote to send it to."
-            )));
-        } else {
-            return Err(ApiError::bad_request(format!(
-                "Committed {short}. The commit is saved here, but this branch has no upstream and there is no origin remote to send it to."
-            )));
-        };
-        run_git(&path, &["push", "-u", remote, "HEAD"]).await?
-    };
+    let pushed = push_current_branch(&path).await.map_err(|error| ApiError {
+        status: error.status,
+        message: format!("Committed {short}. {}", error.message),
+    })?;
     if !pushed.success {
         let detail = if pushed.stderr.trim().is_empty() { pushed.stdout.trim() } else { pushed.stderr.trim() };
         return Err(ApiError::upstream(format!("Committed {short}, but sending failed: {}", detail.to_string().if_empty_then("git push failed"))));
@@ -1514,18 +1497,41 @@ fn valid_branch_name(name: &str) -> bool {
         && name.chars().all(|char| char.is_ascii_alphanumeric() || matches!(char, '/' | '_' | '.' | '-'))
 }
 
+async fn push_current_branch(path: &Path) -> Result<CommandOutput, ApiError> {
+    let tracking = run_git(path, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).await?;
+    if tracking.success {
+        return run_git(path, &["push"]).await;
+    }
+
+    let remotes = run_git(path, &["remote"]).await?;
+    if !remotes.success {
+        return Err(ApiError::upstream(command_error("git remote", &remotes)));
+    }
+    let names: Vec<&str> = remotes.stdout.lines().map(str::trim).filter(|name| !name.is_empty()).collect();
+    let remote = if names.contains(&"origin") {
+        "origin"
+    } else if let [only] = names.as_slice() {
+        *only
+    } else if names.is_empty() {
+        return Err(ApiError::bad_request("This branch has no upstream and this repo has no remote to send it to."));
+    } else {
+        return Err(ApiError::bad_request(
+            "This branch has no upstream and there is no origin remote to send it to.",
+        ));
+    };
+    run_git(path, &["push", "--set-upstream", remote, "HEAD"]).await
+}
+
 async fn local_action(
     State(state): State<AppState>,
     Json(request): Json<LocalActionRequest>,
 ) -> Result<Json<CommandResponse>, ApiError> {
     let path = validate_existing_path(&request.path, &root_snapshot(&state.roots))?;
-    let action = match request.action {
-        LocalAction::Fetch => vec!["fetch"],
-        LocalAction::Pull => vec!["pull", "--ff-only"],
-        LocalAction::Push => vec!["push"],
+    let (action_name, output) = match request.action {
+        LocalAction::Fetch => ("fetch", run_git(&path, &["fetch"]).await?),
+        LocalAction::Pull => ("pull", run_git(&path, &["pull", "--ff-only"]).await?),
+        LocalAction::Push => ("push", push_current_branch(&path).await?),
     };
-    let action_name = action[0];
-    let output = run_git(&path, &action).await?;
     if !output.success {
         return Err(ApiError::upstream(command_error(action_name, &output)));
     }
@@ -1904,6 +1910,45 @@ impl EmptyFallback for String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn test_git(path: &Path, args: &[&str]) -> String {
+        let output = run_git(path, args).await.unwrap();
+        assert!(output.success, "{}", output.stderr);
+        output.stdout.trim().to_string()
+    }
+
+    #[tokio::test]
+    async fn push_sets_upstream_for_branch_without_tracking() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let remote = root.join("remote.git");
+        test_git(&root, &["init", "--bare", remote.to_str().unwrap()]).await;
+        let source = root.join("source");
+        test_git(&root, &["init", "-b", "release/v2.1", source.to_str().unwrap()]).await;
+        test_git(&source, &["config", "user.name", "Gitroom Test"]).await;
+        test_git(&source, &["config", "user.email", "gitroom@example.invalid"]).await;
+        test_git(&source, &["remote", "add", "origin", remote.to_str().unwrap()]).await;
+        test_git(&source, &["commit", "--allow-empty", "-m", "initial"]).await;
+
+        let state = AppState {
+            roots: Arc::new(Mutex::new(vec![root.to_path_buf()])),
+            bitbucket: bitbucket::Client::new().unwrap(),
+        };
+        let response = local_action(
+            State(state),
+            Json(LocalActionRequest {
+                path: source.display().to_string(),
+                action: LocalAction::Push,
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(response.0.ok);
+        assert_eq!(
+            test_git(&source, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).await,
+            "origin/release/v2.1"
+        );
+    }
 
     #[test]
     fn git_paths_drop_windows_verbatim_prefixes() {

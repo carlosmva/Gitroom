@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [ValidatePattern('^\d+\.\d+\.\d+\.0$')]
-    [string]$Version = '1.3.0.0',
+    [string]$Version = '1.4.0.0',
     [ValidatePattern('^[A-Za-z0-9.-]{3,50}$')]
     [string]$IdentityName = 'NortheasternSoftwareServi.Gitroom',
     [switch]$SkipBuild
